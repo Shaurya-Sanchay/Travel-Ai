@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 _NOMINATIM_MIN_INTERVAL = 1.05
 _nominatim_lock = threading.Lock()
 _last_nominatim_call = 0.0
-_REQUEST_TIMEOUT = 8
+_REQUEST_TIMEOUT = 4
 
 
 def _throttle_nominatim() -> None:

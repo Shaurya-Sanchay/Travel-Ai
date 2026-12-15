@@ -2,8 +2,8 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/status-in%20progress-f59e0b.svg" alt="Status">
-  <a href="https://github.com/KalyanM45/TravelBrain-Multi-Agent-AI-Travel-Planner/issues"><img src="https://img.shields.io/github/issues/KalyanM45/TravelBrain-Multi-Agent-AI-Travel-Planner.svg" alt="GitHub Issues"></a>
-  <a href="https://github.com/KalyanM45/TravelBrain-Multi-Agent-AI-Travel-Planner/pulls"><img src="https://img.shields.io/github/issues-pr/KalyanM45/TravelBrain-Multi-Agent-AI-Travel-Planner.svg" alt="GitHub Pull Requests"></a>
+  <a href="https://github.com/Shaurya-Sanchay/Travel-Ai/issues"><img src="https://img.shields.io/github/issues/Shaurya-Sanchay/Travel-Ai.svg" alt="GitHub Issues"></a>
+  <a href="https://github.com/Shaurya-Sanchay/Travel-Ai/pulls"><img src="https://img.shields.io/github/issues-pr/Shaurya-Sanchay/Travel-Ai.svg" alt="GitHub Pull Requests"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue.svg" alt="License"></a>
 </p>
 
@@ -65,8 +65,8 @@ You'll need the following before you start:
 Clone the repository and move into it:
 
 ```bash
-git clone https://github.com/KalyanM45/TravelBrain-Multi-Agent-AI-Travel-Planner.git
-cd TravelBrain-Multi-Agent-AI-Travel-Planner
+git clone https://github.com/Shaurya-Sanchay/Travel-Ai.git
+cd Travel-Ai
 ```
 
 Install the dependencies:
@@ -197,7 +197,15 @@ uv run python -m src.eval.evaluate --mode grounding
 | Multi-city (`Amsterdam, Berlin, Prague`) | `200` | `5` (`wikivoyage`) | `12` | `12,482 ms` | `43,106 ms` | `110.06 s` |
 | Legacy Postgres checkpoint (pre-RAG/Map fields) | `200` | Resumed without crash | `—` | `1,511 ms` | `—` | `101.89 s` |
 
-> Live RAG-on vs. RAG-off grounding (`--mode grounding`) stopped on Groq's `openai/gpt-oss-20b` free-tier daily quota (`200,000` TPD limit reached at `198,312` tokens) and remains to be completed once the quota resets or on a higher-quota `GROQ_MODEL`.
+#### Live RAG-on vs. RAG-off Geocode Grounding (`n = 2` destinations, `4` itineraries)
+
+| Destination | RAG ON Grounding | RAG ON `guide_ms` / `map_ms` | RAG OFF Grounding | RAG OFF `map_ms` |
+|---|---:|---:|---:|---:|
+| `Paris` (`4` days) | `1.000` (`12/12` stops, `5` citations) | `3,223 ms` / `54,784 ms` | `1.000` (`12/12` stops) | `36,864 ms` |
+| `Tokyo` (`5` days) | `1.000` (`6/6` stops, `5` citations) | `2,030 ms` / `41,924 ms` | `1.000` (`12/12` stops) | `53,248 ms` |
+| **Total (`n = 2`)** | **`1.000` (`18/18`)** | `2.0–3.2 s` guide overhead | **`1.000` (`24/24`)** | `delta = 0.000` |
+
+> Both modes achieved `1.000` geocode grounding on well-known cities (`Paris`, `Tokyo`), while RAG ON grounded the plans with `5` verifiable Wikivoyage citations per trip in `2.0–3.2 s`. The 3rd eval destination (`Rome`) hit Groq's `200,000` TPD cap on `openai/gpt-oss-20b` (`197,650 / 200,000` used). (`map_ms` above includes Nominatim `8s` read timeouts prior to cutting the timeout to `4s` in `geocode.py`.)
 
 ## ⚠️ Limitations
 
@@ -286,7 +294,7 @@ and how you tested it.
 
 ### Reporting bugs and suggesting ideas
 
-Open an [issue](https://github.com/KalyanM45/TravelBrain-Multi-Agent-AI-Travel-Planner/issues).
+Open an [issue](https://github.com/Shaurya-Sanchay/Travel-Ai/issues).
 For bugs, include what you did, what you expected, what happened instead, and
 any error output from the terminal.
 
