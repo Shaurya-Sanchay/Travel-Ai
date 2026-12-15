@@ -76,7 +76,7 @@ CACHE_ENABLED = (
 # whole life of the process.
 CACHE_RECONNECT_SECONDS = int(os.getenv("CACHE_RECONNECT_SECONDS", "60"))
 
-CACHE_KEY_PREFIX = os.getenv("CACHE_KEY_PREFIX", "travelbrain")
+CACHE_KEY_PREFIX = os.getenv("CACHE_KEY_PREFIX", "travelai")
 
 # TTLs in seconds, chosen to match how fast each source actually changes.
 CACHE_TTL_AIRPORTS = int(os.getenv("CACHE_TTL_AIRPORTS", str(7 * 24 * 3600)))
@@ -85,6 +85,49 @@ CACHE_TTL_HOTELS = int(os.getenv("CACHE_TTL_HOTELS", str(6 * 3600)))
 CACHE_TTL_WEATHER = int(os.getenv("CACHE_TTL_WEATHER", str(10 * 60)))
 CACHE_TTL_FORECAST = int(os.getenv("CACHE_TTL_FORECAST", str(3600)))
 CACHE_TTL_DESTINATION = int(os.getenv("CACHE_TTL_DESTINATION", str(24 * 3600)))
+CACHE_TTL_GEOCODE = int(os.getenv("CACHE_TTL_GEOCODE", str(30 * 24 * 3600)))
+
+
+# =========================
+# Geocoding (Nominatim / Photon)
+# =========================
+
+GEOCODE_USER_AGENT = os.getenv(
+    "GEOCODE_USER_AGENT",
+    "TravelAI/1.0",
+)
+NOMINATIM_URL = os.getenv(
+    "NOMINATIM_URL",
+    "https://nominatim.openstreetmap.org/search",
+)
+PHOTON_URL = os.getenv("PHOTON_URL", "https://photon.komoot.io/api/")
+GEOCODE_RATE_LIMIT_REQUESTS = int(os.getenv("GEOCODE_RATE_LIMIT_REQUESTS", "20"))
+GEOCODE_RATE_LIMIT_WINDOW_SECONDS = int(os.getenv("GEOCODE_RATE_LIMIT_WINDOW_SECONDS", "60"))
+
+
+# =========================
+# RAG / Knowledge Base
+# =========================
+
+KB_DIR = Path(os.getenv("KB_DIR", str(PROJECT_DIR / "kb")))
+RAG_INDEX_DIR = Path(os.getenv("RAG_INDEX_DIR", str(KB_DIR / "index")))
+RAG_EMBED_MODEL = os.getenv("RAG_EMBED_MODEL", "BAAI/bge-small-en-v1.5")
+RAG_RERANK_MODEL = os.getenv("RAG_RERANK_MODEL", "Xenova/ms-marco-MiniLM-L-6-v2")
+RAG_TOP_K = int(os.getenv("RAG_TOP_K", "5"))
+RAG_RERANK_CANDIDATES = int(os.getenv("RAG_RERANK_CANDIDATES", "15"))
+RAG_MIN_CONFIDENCE = float(
+    os.getenv("RAG_MIN_CONFIDENCE", os.getenv("RAG_CONFIDENCE_THRESHOLD", "-9.5"))
+)
+RAG_CONFIDENCE_THRESHOLD = RAG_MIN_CONFIDENCE
+RAG_ENABLE_RERANKER = (
+    os.getenv("RAG_ENABLE_RERANKER", "true").lower() not in ("false", "0", "no")
+)
+RAG_ENABLE_TAVILY_FALLBACK = (
+    os.getenv("RAG_ENABLE_TAVILY_FALLBACK", "true").lower() not in ("false", "0", "no")
+)
+WARMUP_ON_STARTUP = (
+    os.getenv("WARMUP_ON_STARTUP", "true").lower() not in ("false", "0", "no")
+)
 
 
 # =========================

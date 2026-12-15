@@ -48,6 +48,8 @@ ENV PYTHONUNBUFFERED=1 \
     VIRTUAL_ENV=/app/.venv \
     UV_CACHE_DIR=/home/app/.cache/uv \
     UV_TOOL_DIR=/home/app/.local/share/uv/tools \
+    FASTEMBED_CACHE_PATH=/home/app/.cache/fastembed \
+    RAG_ENABLE_RERANKER=false \
     HOST=0.0.0.0 \
     PORT=8000
 
@@ -71,6 +73,15 @@ RUN uv tool install --with "mcp<2" aviationstack-mcp \
 COPY --chown=app:app app.py ./
 COPY --chown=app:app src/ ./src/
 COPY --chown=app:app frontend/ ./frontend/
+COPY --chown=app:app kb/ ./kb/
+
+# Pre-download the lightweight ONNX embedding and reranker models, and build the
+# Wikivoyage KB index if not already copied in, so cold starts on Render do not
+# re-download models or require runtime PyTorch.
+RUN python -c "from fastembed import TextEmbedding; from fastembed.rerank.cross_encoder import TextCrossEncoder; TextEmbedding('BAAI/bge-small-en-v1.5'); TextCrossEncoder('Xenova/ms-marco-MiniLM-L-6-v2')" \
+    || echo "WARNING: could not pre-download fastembed models; will fetch on first use"
+RUN test -f kb/index/chunks.jsonl || python -m src.rag.build_kb \
+    || echo "WARNING: could not build Wikivoyage KB index; Tavily fallback will be used"
 
 EXPOSE 8000
 

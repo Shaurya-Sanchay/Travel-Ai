@@ -147,7 +147,11 @@ activemq-data/
 # SageMath parsed files
 *.sage.py
 
+# Prebuilt Wikivoyage KB artifacts (built via `python -m src.rag.build_kb` or in Dockerfile)
+kb/index/
+
 # Environments
+
 .env
 .envrc
 .venv

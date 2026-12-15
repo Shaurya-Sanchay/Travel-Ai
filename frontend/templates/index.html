@@ -3,8 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TravelBrain AI — Multi-Agent Travel Planner</title>
+  <title>TravelAI — Multi-Agent Travel Planner</title>
   <meta name="description" content="A LangGraph multi-agent system that plans flights, hotels, weather and day-by-day itineraries." />
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  />
   <link rel="stylesheet" href="/static/css/styles.css" />
 </head>
 <body>
@@ -28,8 +34,7 @@
             </svg>
           </span>
           <span class="brand-text">
-            <strong>TravelBrain</strong>
-            <em>AI</em>
+            <strong>TravelAI</strong>
           </span>
         </a>
 
@@ -184,6 +189,10 @@
             <span class="spinner" aria-hidden="true"></span>
           </button>
         </form>
+        <p class="composer-attribution">
+          Guides from <a href="https://en.wikivoyage.org/" target="_blank" rel="noopener">Wikivoyage</a> (<a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>)
+          &middot; Map data &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors
+        </p>
       </div>
     </main>
   </div>
@@ -216,6 +225,12 @@
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
   <script src="/static/js/markdown.js"></script>
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
+  <script src="/static/js/map.js"></script>
   <script src="/static/js/app.js"></script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-<h1 align="center">TravelBrain</h1>
+<h1 align="center">TravelAI</h1>
 
 <p align="center">
   <img src="https://img.shields.io/badge/status-in%20progress-f59e0b.svg" alt="Status">
@@ -27,14 +27,16 @@
 
 ## 🧐 About <a name = "about"></a>
 
-Planning a trip usually means juggling half a dozen browser tabs — one for flights, another for hotels, a third for the weather, and a notes app where you try to fit it all into a sensible order. TravelBrain collapses that into a single conversation. You describe the trip you want in your own words, the way you'd describe it to a friend — *"Plan a 10 day Europe trip from India in April, mid-range budget"* — and a team of AI specialists goes and researches it. One looks into flights, another finds places to stay, another checks what the weather will be doing while you're there. Their findings are then pulled together into a single plan you can actually act on, complete with a day-by-day schedule and a cost estimate. The result is a trip plan in about a minute, rather than an afternoon of research. Each part of the trip gets its own attention:
+Planning a trip usually means juggling half a dozen browser tabs — one for flights, another for hotels, a third for the weather, and a notes app where you try to fit it all into a sensible order. TravelAI collapses that into a single conversation. You describe the trip you want in your own words, the way you'd describe it to a friend — *"Plan a 10 day Europe trip from India in April, mid-range budget"* — and a team of AI specialists goes and researches it. One looks into flights, another finds places to stay, another checks what the weather will be doing while you're there. Their findings are then pulled together into a single plan you can actually act on, complete with a day-by-day schedule and a cost estimate. The result is a trip plan in about a minute, rather than an afternoon of research. Each part of the trip gets its own attention:
 
 | | |
 |---|---|
 | ✈️ **Flights** | Likely airports, airlines on the route, typical duration and fare range |
 | 🏨 **Hotels** | Accommodation options matched to your destination and budget |
 | 🌤️ **Weather** | Current conditions and the forecast, with travel advice |
-| 🗺️ **Itinerary** | A realistic day-by-day plan you can actually follow |
+| 📚 **Destination Guide (RAG+)** | Cited local tips from Wikivoyage (hybrid BM25 + ONNX vectors + reranking, with Tavily fallback) |
+| 🗺️ **Itinerary** | A realistic day-by-day plan grounded in retrieved guide snippets |
+| 📍 **Interactive Map** | Extracted itinerary stops geocoded and plotted by day on an OpenStreetMap Leaflet view |
 | 💰 **Budget** | An estimated breakdown of what the trip will cost |
 
 Plans are saved as you go, so you can reopen a trip later and ask follow-up
@@ -73,6 +75,14 @@ Install the dependencies:
 uv sync
 ```
 
+*(Optional)* Build the prebuilt Wikivoyage destination knowledge base locally (also built automatically in the Docker image):
+
+```bash
+uv run python -m src.rag.build_kb
+```
+
+See [kb/ATTRIBUTION.md](kb/ATTRIBUTION.md) for Wikivoyage CC BY-SA 4.0 licensing details.
+
 Create a file named `.env` in the project root and add your keys:
 
 ```dotenv
@@ -109,7 +119,21 @@ uv run python app.py
 ```
 
 Open **<http://127.0.0.1:8000>** in your browser. If you see the planner with a
-green *API connected* dot at the bottom of the sidebar, you're ready to go.
+green *API connected* pill in the top bar, you're ready to go.
+
+### Architecture Graph
+
+```mermaid
+flowchart LR
+    S([START]) --> F[flight_agent]
+    F --> H[hotel_agent]
+    H --> W[weather_agent]
+    W --> G[destination_guide<br/>Hybrid BM25 + ONNX + Rerank / Tavily]
+    G --> I[itinerary_agent]
+    I --> M[map_stops<br/>Structured Stops + Nominatim/Photon]
+    M --> A[final_agent]
+    A --> E([END])
+```
 
 ## 🎈 Usage <a name="usage"></a>
 
@@ -136,24 +160,60 @@ number of travellers and budget, pick the things you're interested in, then hit
 
 ### Reading your plan
 
-Your results are split into tabs so you can jump straight to what you need:
+Each result card includes a **Plan / Map** toggle:
 
-**Plan** · **Itinerary** · **Flights** · **Hotels** · **Weather**
+- **Plan**: The complete Markdown travel plan with inline guide citations (`[1]`, `[2]`) and a **Sources** list
+- **Map**: An interactive Leaflet OpenStreetMap view plotting extracted itinerary stops by day, with day filter pills and clickable stop chips
 
 ### Saving, exporting and revisiting
 
-- Every trip is saved to the sidebar automatically — click any one to reopen it
-- Ask follow-up questions on an open trip and it remembers the context
 - Use the icons at the top of a result to **copy**, **download as Markdown** or **print**
 - Click **New trip** to start fresh
-- Switch between **light and dark mode** with the sun/moon icon at the bottom of the sidebar
+- Switch between **light and dark mode** with the sun/moon icon in the top bar
+
+### Evaluation
+
+Run retrieval Hit@K / MRR@K against the Wikivoyage KB, or compare geocode grounding rates (a hallucination proxy) with RAG on vs. off:
+
+```bash
+uv run python -m src.eval.evaluate --mode retrieval --k 5
+uv run python -m src.eval.evaluate --mode grounding
+```
+
+#### Offline Retrieval Evaluation Results (`n = 45`, Wikivoyage 30-City KB, `4,235` chunks)
+
+| Configuration | In-KB Hit@5 (`n=30`) | In-KB MRR@5 (`n=30`) | Out-of-KB Fallback (`n=10`) | Negative Rejected (`n=5`, `RAG_MIN_CONFIDENCE=-9.5`) | Peak RSS RAM |
+|---|---:|---:|---:|---:|---:|
+| Hybrid BM25 + `bge-small-en-v1.5` (`RAG_ENABLE_RERANKER=false`) | `1.000` (`30/30`) | `0.9667` | `1.000` (`10/10`) | — *(RRF rank score only)* | `390.48 MB` |
+| + `ms-marco-MiniLM-L-6-v2` Reranker (`RAG_ENABLE_RERANKER=true`) | `1.000` (`30/30`) | `0.9278` | `1.000` (`10/10`) | `1.000` (`5/5`, `30/30` in-KB kept) | `699.36 MB` |
+
+#### Live End-to-End Scenarios Verified (`http://127.0.0.1:8000/api/travel`)
+
+| Scenario | HTTP | Guide Sources | Map Points | `guide_ms` | `map_ms` | Total |
+|---|---:|---|---:|---:|---:|---:|
+| In-KB (`Paris`, 4 days) | `200` | `5` (`wikivoyage`) | `12` | `1,571 ms` | `25,703 ms` | `52.22 s` |
+| Out-of-KB (`Edinburgh`, 3 days) | `200` | `1` (`tavily` fallback) | `12` | `11,760 ms` | `9,954 ms` | `41.40 s` |
+| Follow-up (`Paris` same `thread_id`) | `200` | Resumed thread | `11` | `6,768 ms` | `33,392 ms` | `67.67 s` |
+| Multi-city (`Amsterdam, Berlin, Prague`) | `200` | `5` (`wikivoyage`) | `12` | `12,482 ms` | `43,106 ms` | `110.06 s` |
+| Legacy Postgres checkpoint (pre-RAG/Map fields) | `200` | Resumed without crash | `—` | `1,511 ms` | `—` | `101.89 s` |
+
+> Live RAG-on vs. RAG-off grounding (`--mode grounding`) stopped on Groq's `openai/gpt-oss-20b` free-tier daily quota (`200,000` TPD limit reached at `198,312` tokens) and remains to be completed once the quota resets or on a higher-quota `GROQ_MODEL`.
+
+## ⚠️ Limitations
+
+- **Groq free-tier token limits**: `openai/gpt-oss-20b` on Groq's on-demand tier enforces `8,000` tokens/minute and `200,000` tokens/day; prompt payloads are capped and `ChatGroq` retries `429`s, or you can switch `GROQ_MODEL` in `.env`.
+- **Live flight pricing**: AviationStack's free tier restricts `list_airports` / `list_airlines` and does not provide live ticket prices (`flight_agent` degrades gracefully with LLM route guidance).
+- **Knowledge base coverage**: The prebuilt Wikivoyage index covers 30 popular cities (`kb/index/`); other destinations fall back to Tavily web search when `TAVILY_API_KEY` is configured.
+- **Geocoding throughput**: Nominatim enforces ~1 request/second on uncached lookups (cached in Redis when `REDIS_URL` is available, with Photon fallback and per-session rate limiting on `/api/geocode`).
+- **Memory budget on 512 MB hosts**: Running both the embedding model and cross-encoder reranker reaches ~`700 MB` RSS, so [Dockerfile](Dockerfile) sets `RAG_ENABLE_RERANKER=false` by default (~`390 MB` RSS) to fit Render's 512 MB free tier.
+- **No trip-history sidebar**: Conversations persist via PostgreSQL `thread_id` while open, and `New trip` resets the active thread, without a multi-trip history sidebar in the UI.
 
 ## 🤔 Troubleshooting <a name = "troubleshooting"></a>
 
 <details>
 <summary><b>The page loads but planning fails</b></summary>
 
-Check the status indicator at the bottom of the sidebar. If it says *API
+Check the status pill in the top bar. If it says *API
 unreachable*, the app has stopped — restart it with `uv run python app.py`.
 Otherwise, check the terminal you started the app in for the error.
 </details>
@@ -232,9 +292,11 @@ any error output from the terminal.
 
 ## 🎉 Acknowledgements <a name = "acknowledgement"></a>
 
+- Originally based on [TravelBrain](https://github.com/KalyanM45/TravelBrain-Multi-Agent-AI-Travel-Planner) by [KalyanM45](https://github.com/KalyanM45)
 - [Groq](https://groq.com/) for fast AI inference
 - [Tavily](https://tavily.com/), [AviationStack](https://aviationstack.com/) and
   [OpenWeather](https://openweathermap.org/) for the live travel data
+- [Wikivoyage](https://en.wikivoyage.org/) (CC BY-SA 4.0) for destination guide content, [FastEmbed](https://github.com/qdrant/fastembed) for ONNX embeddings/reranking, and [Leaflet](https://leafletjs.com/) + [OpenStreetMap](https://www.openstreetmap.org/) for the interactive map
 
 ---
 

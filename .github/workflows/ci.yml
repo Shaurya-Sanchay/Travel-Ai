@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Set up Python and install dependencies
+        run: uv sync --frozen
+
+      - name: Run unit tests
+        run: uv run --with pytest pytest -v tests/
+
+      - name: Syntax check Python modules
+        run: |
+          uv run python -m py_compile app.py \
+            src/config/settings.py src/config/__init__.py \
+            src/geo/__init__.py src/geo/geocode.py src/geo/stops.py \
+            src/rag/__init__.py src/rag/build_kb.py src/rag/retriever.py src/rag/guide_node.py \
+            src/eval/__init__.py src/eval/evaluate.py \
+            src/graph/state.py src/graph/graph.py src/graph/runner.py \
+            src/agents/prompts.py src/agents/itinerary_agent.py src/agents/final_agent.py
+
+      - name: Build static frontend
+        run: bash scripts/build-frontend.sh
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: test
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: docker build -t travelai:ci .
+
+      - name: Verify kb/index and fastembed cache inside image
+        run: |
+          docker run --rm travelai:ci python -c "
+          from pathlib import Path
+          assert Path('kb/index/chunks.jsonl').exists(), 'kb/index/chunks.jsonl missing'
+          assert Path('kb/index/embeddings.npy').exists(), 'kb/index/embeddings.npy missing'
+          from src.rag.retriever import get_kb_index
+          idx = get_kb_index()
+          assert idx is not None and len(idx.chunks) > 0
+          print('Docker KB verified:', len(idx.chunks), 'chunks')
+          "

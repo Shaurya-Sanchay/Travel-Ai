@@ -5,16 +5,27 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from src.agents.prompts import FINAL_AGENT_PROMPT, FINAL_SYSTEM_PROMPT
 from src.clients.llm import get_llm
 from src.graph.state import TravelState
-from src.utils.async_utils import bump_llm_calls
+from src.utils.async_utils import bump_llm_calls, truncate
+
+
+def _compact_sources(state: TravelState) -> str:
+    citations = state.get("guide_citations") or []
+    if citations:
+        return "\n".join(
+            f"[{c['id']}] {c['label']}" + (f" ({c['url']})" if c.get("url") else "")
+            for c in citations
+        )
+    return truncate(state.get("guide_context") or "None available.", 1200)
 
 
 def final_agent(state: TravelState):
     prompt = FINAL_AGENT_PROMPT.format(
         user_query=state["user_query"],
-        flight_results=state["flight_results"],
-        hotel_results=state["hotel_results"],
-        weather_results=state["weather_results"],
-        itinerary=state["itinerary"],
+        flight_results=truncate(state.get("flight_results", ""), 1800),
+        hotel_results=truncate(state.get("hotel_results", ""), 2200),
+        weather_results=truncate(state.get("weather_results", ""), 1000),
+        guide_context=_compact_sources(state),
+        itinerary=truncate(state.get("itinerary", ""), 4500),
     )
 
     response = get_llm().invoke([

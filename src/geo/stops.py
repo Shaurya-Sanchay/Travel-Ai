@@ -1,0 +1,218 @@
+"""Extract structured itinerary stops with Groq and geocode them for the map."""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import time
+from typing import TYPE_CHECKING, Optional
+
+from langchain_core.messages import HumanMessage, SystemMessage
+from pydantic import BaseModel, Field
+
+from src.clients.llm import get_llm
+from src.geo.geocode import geocode_place
+from src.utils.async_utils import bump_llm_calls, truncate
+
+if TYPE_CHECKING:
+    from src.graph.state import TravelState
+
+logger = logging.getLogger(__name__)
+
+VALID_CATEGORIES = {"sight", "food", "hotel", "transit", "activity", "other"}
+MAX_MAP_STOPS = 12
+
+STOPS_SYSTEM_PROMPT = (
+    "You extract concrete, real-world places from travel itineraries into JSON "
+    "so they can be plotted on a map. Always respond with valid JSON."
+)
+
+STOPS_EXTRACTION_PROMPT = """
+Extract the specific, named places mentioned in this itinerary in chronological day order as JSON.
+
+Trip Request:
+{user_query}
+
+Itinerary:
+{itinerary}
+
+Return a JSON object with this exact shape:
+{{
+  "stops": [
+    {{"day": 1, "city": "Paris", "name": "Louvre Museum", "category": "sight"}}
+  ]
+}}
+
+Rules:
+- Include only real, specific places that can be geocoded on a map (landmarks, museums, parks, neighborhoods, named restaurants/markets, named hotels, train stations/airports).
+- Skip vague descriptions without a specific place name (e.g. "Dinner at a local restaurant", "Free time", "Check in to hotel").
+- Set "city" to the specific city or town for that stop (important for multi-city trips).
+- Keep at most 12 stops total (prioritizing top sights, hotels, and transit hubs), preserving day order.
+- Set "category" to one of: sight, food, hotel, transit, activity, other.
+"""
+
+
+class ItineraryStop(BaseModel):
+    day: int = Field(description="1-based day number in the trip.")
+    city: str = Field(default="", description="Specific city or town for this stop.")
+    name: str = Field(description="Specific named place suitable for map search.")
+    category: str = Field(
+        description="One of: sight, food, hotel, transit, activity, other."
+    )
+
+
+class ItineraryStops(BaseModel):
+    stops: list[ItineraryStop] = Field(default_factory=list)
+
+
+def _normalize_category(raw: str) -> str:
+    value = (raw or "").strip().lower()
+    if value in VALID_CATEGORIES:
+        return value
+    aliases = {
+        "restaurant": "food",
+        "cafe": "food",
+        "dining": "food",
+        "market": "food",
+        "attraction": "sight",
+        "landmark": "sight",
+        "museum": "sight",
+        "temple": "sight",
+        "accommodation": "hotel",
+        "lodging": "hotel",
+        "airport": "transit",
+        "station": "transit",
+        "transport": "transit",
+    }
+    return aliases.get(value, "other")
+
+
+def _parse_stops_fallback(llm, messages: list) -> ItineraryStops:
+    """Plain completion fallback when Groq rejects json_mode/tool_use validation."""
+
+    raw = llm.invoke(messages)
+    text = getattr(raw, "content", "") or ""
+    match = re.search(r"\{.*\}", text, flags=re.DOTALL)
+    if not match:
+        return ItineraryStops()
+    data = json.loads(match.group(0))
+    return ItineraryStops.model_validate(data)
+
+
+def extract_stops(itinerary: str, user_query: str = "") -> list[dict]:
+    """Use Groq structured output (with plain JSON fallback) to extract stop dicts."""
+
+    if not itinerary or not itinerary.strip():
+        return []
+
+    prompt = STOPS_EXTRACTION_PROMPT.format(
+        user_query=user_query,
+        itinerary=truncate(itinerary, 4500),
+    )
+    messages = [
+        SystemMessage(content=STOPS_SYSTEM_PROMPT),
+        HumanMessage(content=prompt),
+    ]
+
+    llm = get_llm()
+    try:
+        structured_llm = llm.with_structured_output(ItineraryStops, method="json_mode")
+        parsed: ItineraryStops = structured_llm.invoke(messages)
+    except Exception as error:
+        logger.warning("Structured stop extraction fell back to plain JSON: %s", error)
+        parsed = _parse_stops_fallback(llm, messages)
+
+    seen: set[tuple[int, str]] = set()
+    cleaned: list[dict] = []
+
+    for stop in parsed.stops[:MAX_MAP_STOPS]:
+        name = " ".join(stop.name.split())
+        if not name:
+            continue
+
+        day = max(1, int(stop.day))
+        dedupe_key = (day, name.lower())
+        if dedupe_key in seen:
+            continue
+        seen.add(dedupe_key)
+
+        item = {
+            "day": day,
+            "name": name,
+            "category": _normalize_category(stop.category),
+        }
+        city = " ".join((stop.city or "").split())
+        if city:
+            item["city"] = city
+        cleaned.append(item)
+
+    return cleaned
+
+
+def geocode_stops(
+    stops: list[dict],
+    destination: Optional[str] = None,
+) -> list[dict]:
+    """Geocode extracted stops and return map-ready points with lat/lng."""
+
+    map_points: list[dict] = []
+
+    for stop in stops:
+        bias_city = stop.get("city") or destination
+        coords = geocode_place(stop["name"], destination=bias_city)
+        if coords is None:
+            continue
+
+        map_points.append(
+            {
+                "day": stop["day"],
+                "name": stop["name"],
+                "category": stop["category"],
+                "lat": coords["lat"],
+                "lng": coords["lng"],
+                "display_name": coords["display_name"],
+                "provider": coords["provider"],
+            }
+        )
+
+    return map_points
+
+
+def _extract_destination(user_query: str) -> Optional[str]:
+    from src.agents.destination import extract_destination
+
+    return extract_destination(user_query)
+
+
+def map_stops_node(state: TravelState) -> dict:
+    """LangGraph node that extracts and geocodes stops from the generated itinerary."""
+
+    started = time.perf_counter()
+    itinerary = state.get("itinerary", "")
+    user_query = state.get("user_query", "")
+
+    if not itinerary or not itinerary.strip():
+        return {
+            "map_points": [],
+            "timings_ms": {"map_ms": int((time.perf_counter() - started) * 1000)},
+        }
+
+    destination: Optional[str] = None
+    try:
+        destination = _extract_destination(user_query) if user_query else None
+    except Exception as error:
+        logger.warning("Destination extraction failed during stop mapping: %s", error)
+
+    try:
+        stops = extract_stops(itinerary, user_query=user_query)
+        map_points = geocode_stops(stops, destination=destination)
+    except Exception as error:
+        logger.warning("Stop extraction/geocoding failed: %s", error)
+        map_points = []
+
+    return {
+        "map_points": map_points,
+        "timings_ms": {"map_ms": int((time.perf_counter() - started) * 1000)},
+        "llm_calls": bump_llm_calls(state),
+    }

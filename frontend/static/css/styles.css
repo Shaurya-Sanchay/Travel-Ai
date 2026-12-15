@@ -1,5 +1,5 @@
 /* ============================================================
-   TravelBrain AI — design tokens
+   TravelAI — design tokens
    ============================================================ */
 
 :root {
@@ -794,7 +794,7 @@ svg { width: 1em; height: 1em; display: block; }
 
 @media print {
   .aurora, .topbar, .gate, .composer-wrap, .progress-card, .card-tools,
-  .modal, .modal-scrim { display: none !important; }
+  .card-tabs, .map-pane, .composer-attribution, .modal, .modal-scrim { display: none !important; }
   body { overflow: visible; background: #fff; }
   .layout, .main { display: block; height: auto; }
   .conversation { overflow: visible; }
@@ -978,3 +978,262 @@ svg { width: 1em; height: 1em; display: block; }
 
 /* the composer is inert until at least one live API is configured */
 .composer-wrap.is-locked { opacity: .5; pointer-events: none; }
+
+/* ============================================================
+   plan / map tabs & Leaflet map
+   ============================================================ */
+
+.card-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-solid);
+  flex: none;
+}
+
+.card-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-soft);
+  font-family: var(--font);
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background .15s ease, color .15s ease;
+}
+
+.card-tab:hover { color: var(--text); }
+
+.card-tab.is-active {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--surface-2);
+  color: var(--text-soft);
+}
+
+.card-tab.is-active .tab-count {
+  background: var(--accent);
+  color: #fff;
+}
+
+.map-pane[hidden],
+.plan-pane[hidden] { display: none; }
+
+.map-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.map-day-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.map-day-pill {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-soft);
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color .15s ease, background .15s ease, color .15s ease;
+}
+
+.map-day-pill:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.map-day-pill.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.map-day-label,
+.map-count {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.map-canvas {
+  width: 100%;
+  height: 400px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  background: var(--bg-solid);
+  z-index: 1;
+}
+
+.map-pin-wrap { background: transparent; border: 0; }
+
+.map-pin {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 2px solid #ffffff;
+  color: #ffffff;
+  font-family: var(--font);
+  font-size: 11.5px;
+  font-weight: 700;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .35);
+}
+
+.map-popup {
+  font-family: var(--font);
+  min-width: 160px;
+  max-width: 240px;
+}
+
+.map-popup-meta {
+  font-size: 11px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  margin-bottom: 3px;
+}
+
+.map-popup-title {
+  display: block;
+  font-size: 13.5px;
+  color: #131a2a;
+  margin-bottom: 3px;
+}
+
+.map-popup-addr {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #4a5568;
+}
+
+.map-stops-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 12px;
+}
+
+.map-stop-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color .15s ease, transform .12s ease;
+}
+
+.map-stop-chip[hidden] { display: none; }
+
+.map-stop-chip:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+.map-stop-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex: none;
+}
+
+.map-stop-day {
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.map-stop-name { font-weight: 500; }
+
+.map-empty {
+  padding: 28px 18px;
+  text-align: center;
+  border-radius: var(--radius);
+  border: 1px dashed var(--border-strong);
+  background: var(--surface-2);
+}
+
+.map-empty strong {
+  display: block;
+  font-size: 14px;
+  margin-bottom: 6px;
+}
+
+.map-empty p {
+  font-size: 13px;
+  color: var(--text-soft);
+  max-width: 44ch;
+  margin: 0 auto;
+  line-height: 1.55;
+}
+
+.composer-attribution {
+  margin: 6px 0 0;
+  text-align: center;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.composer-attribution a {
+  color: var(--text-soft);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+[data-theme="dark"] .leaflet-popup-content-wrapper,
+[data-theme="dark"] .leaflet-popup-tip {
+  background: #182034;
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+}
+
+[data-theme="dark"] .map-popup-title {
+  color: var(--text);
+}
+
+[data-theme="dark"] .map-popup-addr {
+  color: var(--text-soft);
+}
+
+@media (max-width: 560px) {
+  .card-head { flex-wrap: wrap; }
+  .card-tabs { order: 3; width: 100%; justify-content: center; }
+  .card-tab { flex: 1; justify-content: center; }
+  .map-canvas { height: 320px; }
+}

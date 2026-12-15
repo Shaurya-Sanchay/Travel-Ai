@@ -1,5 +1,9 @@
+from collections import defaultdict, deque
+from contextlib import asynccontextmanager
 import os
 from pathlib import Path
+import threading
+import time
 import traceback
 import uvicorn
 
@@ -25,8 +29,16 @@ from src.config.session import (
     credential_status,
     use_credentials,
 )
-from src.config.settings import COOKIE_SAMESITE, COOKIE_SECURE, CORS_ORIGINS
+from src.config import settings
+from src.config.settings import (
+    COOKIE_SAMESITE,
+    COOKIE_SECURE,
+    CORS_ORIGINS,
+    WARMUP_ON_STARTUP,
+)
+from src.geo.geocode import geocode_place
 from src.graph.runner import run_travel_agent
+from src.rag.retriever import warmup_rag
 
 # This is to allow nested event loops for async calls in FastAPI
 import nest_asyncio
@@ -36,10 +48,19 @@ nest_asyncio.apply()
 BASE_DIR = Path(__file__).resolve().parent
 FRONTEND_DIR = BASE_DIR / "frontend"
 
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    if WARMUP_ON_STARTUP:
+        threading.Thread(target=warmup_rag, name="rag-warmup", daemon=True).start()
+    yield
+
+
 app = FastAPI(
-    title="TravelBrain AI",
+    title="TravelAI",
     description="LangGraph Multi-Agent Travel Planner with FastAPI Frontend",
-    version="1.0.0"
+    version="1.0.0",
+    lifespan=lifespan,
 )
 
 
@@ -71,6 +92,7 @@ templates = Jinja2Templates(
 class TravelRequest(BaseModel):
     message: str
     thread_id: str | None = None
+    use_rag: bool = True
 
 
 class ConfigRequest(BaseModel):
@@ -202,7 +224,8 @@ async def travel_planner(request: Request, request_data: TravelRequest):
         with use_credentials(credentials):
             result = run_travel_agent(
                 user_input=user_message,
-                thread_id=request_data.thread_id
+                thread_id=request_data.thread_id,
+                use_rag=request_data.use_rag,
             )
 
         return JSONResponse(
@@ -213,7 +236,10 @@ async def travel_planner(request: Request, request_data: TravelRequest):
                 "flight_results": result["flight_results"],
                 "hotel_results": result["hotel_results"],
                 "weather_results": result.get("weather_results", ""),
+                "guide_citations": result.get("guide_citations", []),
                 "itinerary": result["itinerary"],
+                "map_points": result.get("map_points", []),
+                "timings_ms": result.get("timings_ms", {}),
                 "llm_calls": result["llm_calls"],
             }
         )
@@ -241,6 +267,85 @@ async def travel_planner(request: Request, request_data: TravelRequest):
             }
         )
 
+
+
+_geocode_lock = threading.Lock()
+_geocode_requests: dict[str, deque[float]] = defaultdict(deque)
+
+
+def _check_geocode_rate_limit(key: str) -> int | None:
+    """Sliding-window rate limit per session/IP; returns retry-after seconds or None."""
+
+    now = time.monotonic()
+    limit = settings.GEOCODE_RATE_LIMIT_REQUESTS
+    window = settings.GEOCODE_RATE_LIMIT_WINDOW_SECONDS
+
+    with _geocode_lock:
+        bucket = _geocode_requests[key]
+        while bucket and now - bucket[0] >= window:
+            bucket.popleft()
+
+        if len(bucket) >= limit:
+            retry_after = max(1, int(window - (now - bucket[0])) + 1)
+            return retry_after
+
+        bucket.append(now)
+        return None
+
+
+def _client_rate_key(request: Request) -> str:
+    """Identify caller by session cookie, forwarded client IP (behind Vercel/Render proxy), or socket host."""
+
+    sid = _session_id(request)
+    if sid:
+        return sid
+
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        first_ip = forwarded.split(",")[0].strip()
+        if first_ip:
+            return f"ip:{first_ip}"
+
+    real_ip = request.headers.get("x-real-ip", "").strip()
+    if real_ip:
+        return f"ip:{real_ip}"
+
+    client_ip = request.client.host if request.client else "anonymous"
+    return f"ip:{client_ip}"
+
+
+@app.get("/api/geocode")
+async def geocode_endpoint(request: Request, q: str = "", destination: str | None = None):
+    """Rate-limited geocoding endpoint backed by Nominatim/Photon + Redis cache."""
+
+    query = q.strip()
+    if not query:
+        return JSONResponse(
+            status_code=400,
+            content={"success": False, "error": "Query parameter 'q' cannot be empty."},
+        )
+
+    rate_key = _client_rate_key(request)
+    retry_after = _check_geocode_rate_limit(rate_key)
+    if retry_after is not None:
+        return JSONResponse(
+            status_code=429,
+            headers={"Retry-After": str(retry_after)},
+            content={
+                "success": False,
+                "error": "Geocoding rate limit exceeded. Please wait before retrying.",
+            },
+        )
+
+    hit = geocode_place(query, destination=destination)
+    return JSONResponse(
+        content={
+            "success": True,
+            "query": query,
+            "destination": destination,
+            "result": hit,
+        }
+    )
 
 
 @app.head("/", include_in_schema=False)

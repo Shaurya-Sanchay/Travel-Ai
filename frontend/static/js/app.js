@@ -1,5 +1,5 @@
 /* ============================================================
-   TravelBrain AI — frontend
+   TravelAI — frontend
    Talks to:  POST   /api/travel  { message, thread_id }
               GET    /api/config          credential status
               POST   /api/config          set session keys
@@ -39,7 +39,7 @@
 
   /* ---------------- state ---------------- */
 
-  var THEME_KEY = "travelbrain.theme";
+  var THEME_KEY = "travelai.theme";
 
   var threadId = null;   // LangGraph conversation thread for the current trip
   var busy = false;
@@ -50,11 +50,13 @@
      weights are an estimate of how long each stage takes - the label is
      indicative, not a live event feed. */
   var PHASES = [
-    { label: "Fetching flights data",    weight: 0.22 },
-    { label: "Searching hotels",         weight: 0.18 },
-    { label: "Checking the weather",     weight: 0.14 },
-    { label: "Building your itinerary",  weight: 0.23 },
-    { label: "Writing your final plan",  weight: 0.23 }
+    { label: "Fetching flights data",        weight: 0.18 },
+    { label: "Searching hotels",             weight: 0.15 },
+    { label: "Checking the weather",         weight: 0.12 },
+    { label: "Researching destination guide", weight: 0.13 },
+    { label: "Building your itinerary",      weight: 0.18 },
+    { label: "Mapping itinerary stops",      weight: 0.10 },
+    { label: "Writing your final plan",      weight: 0.14 }
   ];
 
   var ESTIMATED_MS = 55000;
@@ -446,9 +448,32 @@
     head.appendChild(avatar);
 
     var titleBox = el("div", "card-title");
-    titleBox.appendChild(el("strong", null, "TravelBrain AI"));
+    titleBox.appendChild(el("strong", null, "TravelAI"));
     titleBox.appendChild(el("small", null, "Plan ready"));
     head.appendChild(titleBox);
+
+    var mapPoints = Array.isArray(result.map_points) ? result.map_points : [];
+    var tabs = el("div", "card-tabs");
+    tabs.setAttribute("role", "tablist");
+    tabs.setAttribute("aria-label", "Result view");
+
+    var planTab = el("button", "card-tab is-active", "Plan");
+    planTab.type = "button";
+    planTab.setAttribute("role", "tab");
+    planTab.setAttribute("aria-selected", "true");
+
+    var mapTab = el("button", "card-tab");
+    mapTab.type = "button";
+    mapTab.setAttribute("role", "tab");
+    mapTab.setAttribute("aria-selected", "false");
+    mapTab.appendChild(el("span", null, "Map"));
+    if (mapPoints.length) {
+      mapTab.appendChild(el("span", "tab-count", String(mapPoints.length)));
+    }
+
+    tabs.appendChild(planTab);
+    tabs.appendChild(mapTab);
+    head.appendChild(tabs);
 
     var tools = el("div", "card-tools");
 
@@ -469,7 +494,7 @@
       var url = URL.createObjectURL(blob);
       var a = document.createElement("a");
       a.href = url;
-      a.download = "travelbrain-plan.md";
+      a.download = "travelai-plan.md";
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -483,12 +508,46 @@
     head.appendChild(tools);
     card.appendChild(head);
 
-    /* one message: the final assembled plan. The per-agent flight, hotel,
-       weather and itinerary payloads still come back in the response and
-       feed this answer, they are just not surfaced as separate tabs. */
     var body = el("div", "card-body");
-    body.appendChild(mdBlock(result.answer, "The agent returned an empty response."));
+    var planPane = el("div", "plan-pane");
+    planPane.appendChild(mdBlock(result.answer, "The agent returned an empty response."));
+
+    var mapPane = el("div", "map-pane");
+    mapPane.hidden = true;
+
+    body.appendChild(planPane);
+    body.appendChild(mapPane);
     card.appendChild(body);
+
+    var mapHandle = null;
+
+    function showTab(view) {
+      var isMap = view === "map";
+      planTab.classList.toggle("is-active", !isMap);
+      planTab.setAttribute("aria-selected", isMap ? "false" : "true");
+      mapTab.classList.toggle("is-active", isMap);
+      mapTab.setAttribute("aria-selected", isMap ? "true" : "false");
+
+      planPane.hidden = isMap;
+      mapPane.hidden = !isMap;
+
+      if (isMap) {
+        if (!mapHandle && window.TravelMap) {
+          mapHandle = window.TravelMap.render(mapPane, mapPoints);
+        }
+        if (mapHandle && mapHandle.invalidateSize) {
+          requestAnimationFrame(function () {
+            mapHandle.invalidateSize();
+          });
+          setTimeout(function () {
+            if (!mapPane.hidden) mapHandle.invalidateSize();
+          }, 80);
+        }
+      }
+    }
+
+    planTab.addEventListener("click", function () { showTab("plan"); });
+    mapTab.addEventListener("click", function () { showTab("map"); });
 
     var wrap = el("div", "msg");
     wrap.appendChild(card);

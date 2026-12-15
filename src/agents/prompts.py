@@ -45,7 +45,11 @@ Hotel Results:
 Weather Results:
 {weather_results}
 
+Destination Guide Snippets:
+{guide_context}
+
 Make the itinerary practical, budget-aware, and easy to follow.
+When Destination Guide Snippets are provided, ground specific attractions, neighborhoods, food, and transit tips in them and cite them inline using their bracketed source tags (e.g. [1], [2]).
 """
 
 
@@ -66,6 +70,9 @@ Hotels:
 Weather:
 {weather_results}
 
+Destination Guide Sources:
+{guide_context}
+
 Itinerary:
 {itinerary}
 
@@ -85,6 +92,7 @@ Important:
 - Mention that live flight API may not provide ticket prices if pricing is unavailable.
 - Include weather-based travel advice.
 - Keep the response useful for real travel planning.
+- If Destination Guide Sources are provided, preserve inline citations like [1], [2] and end with a short "Sources" section listing the cited guides.
 """
 
 

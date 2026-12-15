@@ -11,7 +11,9 @@ from src.agents.itinerary_agent import itinerary_agent
 from src.agents.weather_agent import weather_agent
 from src.clients.checkpointer import get_checkpointer
 from src.config.session import require, resolve_database_url
+from src.geo.stops import map_stops_node
 from src.graph.state import TravelState
+from src.rag.guide_node import destination_guide_node
 
 
 def build_graph() -> StateGraph:
@@ -22,14 +24,18 @@ def build_graph() -> StateGraph:
     graph.add_node("flight_agent", flight_agent)
     graph.add_node("hotel_agent", hotel_agent)
     graph.add_node("weather_agent", weather_agent)
+    graph.add_node("destination_guide", destination_guide_node)
     graph.add_node("itinerary_agent", itinerary_agent)
+    graph.add_node("map_stops", map_stops_node)
     graph.add_node("final_agent", final_agent)
 
     graph.add_edge(START, "flight_agent")
     graph.add_edge("flight_agent", "hotel_agent")
     graph.add_edge("hotel_agent", "weather_agent")
-    graph.add_edge("weather_agent", "itinerary_agent")
-    graph.add_edge("itinerary_agent", "final_agent")
+    graph.add_edge("weather_agent", "destination_guide")
+    graph.add_edge("destination_guide", "itinerary_agent")
+    graph.add_edge("itinerary_agent", "map_stops")
+    graph.add_edge("map_stops", "final_agent")
     graph.add_edge("final_agent", END)
 
     return graph
