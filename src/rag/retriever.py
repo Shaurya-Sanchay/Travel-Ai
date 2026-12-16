@@ -250,6 +250,8 @@ class KnowledgeBaseIndex:
         categories: Optional[list[str]] = None,
         top_k: int = RAG_TOP_K,
         candidate_k: int = RAG_RERANK_CANDIDATES,
+        bm25_weight: float = 1.0,
+        dense_weight: float = 1.0,
         embed_fn: Any = None,
         rerank_fn: Any = None,
     ) -> dict:
@@ -311,14 +313,14 @@ class KnowledgeBaseIndex:
                 reverse=True,
             )
 
-        # Reciprocal Rank Fusion
+        # Reciprocal Rank Fusion (weighted by RL bandit arm)
         rrf_scores: dict[int, float] = {idx: 0.0 for idx in candidate_indices}
         for rank, idx in enumerate(bm25_ranked[: max(candidate_k * 2, 30)], start=1):
             if float(bm25_all[idx]) > 0:
-                rrf_scores[idx] += 1.0 / (_RRF_K + rank)
+                rrf_scores[idx] += float(bm25_weight) / (_RRF_K + rank)
 
         for rank, idx in enumerate(dense_ranked[: max(candidate_k * 2, 30)], start=1):
-            rrf_scores[idx] += 1.0 / (_RRF_K + rank)
+            rrf_scores[idx] += float(dense_weight) / (_RRF_K + rank)
 
         fused_indices = sorted(
             candidate_indices,
@@ -461,13 +463,17 @@ def retrieve_destination_guide(
     user_query: str,
     destination: Optional[str] = None,
     top_k: int = RAG_TOP_K,
+    bm25_weight: float = 1.0,
+    dense_weight: float = 1.0,
+    force_tavily: bool = False,
+    rewritten: Optional[dict] = None,
 ) -> dict:
     """
     Full RAG+ pipeline:
     rewrite query -> hybrid KB search + rerank -> Tavily fallback on low confidence.
     """
 
-    rewritten = rewrite_guide_query(user_query, destination=destination)
+    rewritten = rewritten or rewrite_guide_query(user_query, destination=destination)
     search_query = rewritten["search_query"]
     categories = rewritten["categories"]
 
@@ -483,6 +489,8 @@ def retrieve_destination_guide(
             city=destination,
             categories=categories or None,
             top_k=top_k,
+            bm25_weight=bm25_weight,
+            dense_weight=dense_weight,
         )
         hits = search_out["results"]
         confidence = search_out["confidence"]
@@ -496,7 +504,7 @@ def retrieve_destination_guide(
     else:
         low_confidence = True
 
-    if low_confidence and settings.RAG_ENABLE_TAVILY_FALLBACK:
+    if (low_confidence or force_tavily) and settings.RAG_ENABLE_TAVILY_FALLBACK:
         try:
             fallback_hits = _tavily_fallback(search_query, destination)
             if fallback_hits:

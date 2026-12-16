@@ -28,6 +28,7 @@ jobs:
             src/geo/__init__.py src/geo/geocode.py src/geo/stops.py \
             src/rag/__init__.py src/rag/build_kb.py src/rag/retriever.py src/rag/guide_node.py \
             src/eval/__init__.py src/eval/evaluate.py \
+            src/rl/__init__.py src/rl/bandit.py \
             src/graph/state.py src/graph/graph.py src/graph/runner.py \
             src/agents/prompts.py src/agents/itinerary_agent.py src/agents/final_agent.py
 

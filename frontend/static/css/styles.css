@@ -794,7 +794,7 @@ svg { width: 1em; height: 1em; display: block; }
 
 @media print {
   .aurora, .topbar, .gate, .composer-wrap, .progress-card, .card-tools,
-  .card-tabs, .map-pane, .composer-attribution, .modal, .modal-scrim { display: none !important; }
+  .card-tabs, .map-pane, .card-rl, .composer-attribution, .modal, .modal-scrim { display: none !important; }
   body { overflow: visible; background: #fff; }
   .layout, .main { display: block; height: auto; }
   .conversation { overflow: visible; }
@@ -1229,6 +1229,56 @@ svg { width: 1em; height: 1em; display: block; }
 
 [data-theme="dark"] .map-popup-addr {
   color: var(--text-soft);
+}
+
+.card-rl {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.rl-badge {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.rl-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.rl-btn {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-soft);
+  font-family: var(--font);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color .15s ease, background .15s ease, color .15s ease;
+}
+
+.rl-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.rl-btn.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.rl-btn:disabled {
+  opacity: .7;
+  cursor: default;
 }
 
 @media (max-width: 560px) {

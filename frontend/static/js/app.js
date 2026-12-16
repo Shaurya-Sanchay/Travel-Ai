@@ -519,6 +519,47 @@
     body.appendChild(mapPane);
     card.appendChild(body);
 
+    if (result.rl && result.rl.decision_id) {
+      var rlBar = el("div", "card-rl");
+      rlBar.appendChild(el("span", "rl-badge", "RAG policy: " + result.rl.arm));
+
+      var rlActions = el("div", "rl-actions");
+      var upBtn = el("button", "rl-btn", "👍 Helpful");
+      upBtn.type = "button";
+      var downBtn = el("button", "rl-btn", "👎 Needs work");
+      downBtn.type = "button";
+
+      function sendVote(rating, chosenBtn) {
+        upBtn.disabled = true;
+        downBtn.disabled = true;
+        chosenBtn.classList.add("is-selected");
+
+        fetch("/api/feedback", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ decision_id: result.rl.decision_id, rating: rating })
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (data) {
+            if (data && data.success) {
+              toast("Thanks — feedback saved to RL policy");
+            } else {
+              toast((data && data.error) || "Could not save feedback");
+            }
+          })
+          .catch(function () {
+            toast("Could not reach server for feedback");
+          });
+      }
+
+      upBtn.addEventListener("click", function () { sendVote(1, upBtn); });
+      downBtn.addEventListener("click", function () { sendVote(-1, downBtn); });
+      rlActions.appendChild(upBtn);
+      rlActions.appendChild(downBtn);
+      rlBar.appendChild(rlActions);
+      card.appendChild(rlBar);
+    }
+
     var mapHandle = null;
 
     function showTab(view) {

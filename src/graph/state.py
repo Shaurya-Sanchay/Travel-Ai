@@ -18,8 +18,12 @@ class TravelState(TypedDict):
     guide_context: str
     guide_citations: list[dict]
     use_rag: bool
+    rl_decision_id: str
+    rl_arm: str
+    rl_features: list[float]
     itinerary: str
     map_points: list[dict]
+    extracted_stops_count: int
     timings_ms: Annotated[dict[str, int], _merge_timings]
     llm_calls: int
     weather_results: str
@@ -39,8 +43,12 @@ def initial_state(user_query: str, use_rag: bool = True) -> TravelState:
         "guide_context": "",
         "guide_citations": [],
         "use_rag": use_rag,
+        "rl_decision_id": "",
+        "rl_arm": "",
+        "rl_features": [],
         "itinerary": "",
         "map_points": [],
+        "extracted_stops_count": 0,
         "timings_ms": {},
         "llm_calls": 0,
     }

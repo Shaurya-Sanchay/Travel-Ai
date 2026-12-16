@@ -5,6 +5,7 @@ import uuid
 from src.config.session import require
 from src.graph.graph import get_travel_graph
 from src.graph.state import initial_state
+from src.rl.bandit import record_auto_feedback
 
 
 def run_travel_agent(
@@ -31,6 +32,29 @@ def run_travel_agent(
     )
 
     final_answer = result["messages"][-1].content
+    map_points = result.get("map_points", [])
+    guide_citations = result.get("guide_citations", [])
+    timings_ms = result.get("timings_ms", {})
+
+    rl_info = None
+    decision_id = result.get("rl_decision_id") or ""
+    arm_name = result.get("rl_arm") or ""
+    features = result.get("rl_features") or []
+    if decision_id and arm_name and features:
+        auto_reward = record_auto_feedback(
+            decision_id=decision_id,
+            arm_name=arm_name,
+            features=features,
+            extracted_stops_count=result.get("extracted_stops_count", 0),
+            geocoded_points_count=len(map_points),
+            citations_count=len(guide_citations),
+            guide_ms=int(timings_ms.get("guide_ms", 0)),
+        )
+        rl_info = {
+            "decision_id": decision_id,
+            "arm": arm_name,
+            "auto_reward": auto_reward,
+        }
 
     return {
         "thread_id": thread_id,
@@ -38,10 +62,11 @@ def run_travel_agent(
         "flight_results": result.get("flight_results", ""),
         "hotel_results": result.get("hotel_results", ""),
         "weather_results": result.get("weather_results", ""),
-        "guide_citations": result.get("guide_citations", []),
+        "guide_citations": guide_citations,
         "itinerary": result.get("itinerary", ""),
-        "map_points": result.get("map_points", []),
-        "timings_ms": result.get("timings_ms", {}),
+        "map_points": map_points,
+        "timings_ms": timings_ms,
+        "rl": rl_info,
         "llm_calls": result.get("llm_calls", 0),
     }
 

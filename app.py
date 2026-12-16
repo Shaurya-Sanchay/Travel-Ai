@@ -39,6 +39,7 @@ from src.config.settings import (
 from src.geo.geocode import geocode_place
 from src.graph.runner import run_travel_agent
 from src.rag.retriever import warmup_rag
+from src.rl.bandit import get_bandit, record_user_feedback
 
 # This is to allow nested event loops for async calls in FastAPI
 import nest_asyncio
@@ -93,6 +94,11 @@ class TravelRequest(BaseModel):
     message: str
     thread_id: str | None = None
     use_rag: bool = True
+
+
+class FeedbackRequest(BaseModel):
+    decision_id: str
+    rating: int
 
 
 class ConfigRequest(BaseModel):
@@ -240,6 +246,7 @@ async def travel_planner(request: Request, request_data: TravelRequest):
                 "itinerary": result["itinerary"],
                 "map_points": result.get("map_points", []),
                 "timings_ms": result.get("timings_ms", {}),
+                "rl": result.get("rl"),
                 "llm_calls": result["llm_calls"],
             }
         )
@@ -346,6 +353,37 @@ async def geocode_endpoint(request: Request, q: str = "", destination: str | Non
             "result": hit,
         }
     )
+
+
+@app.post("/api/feedback")
+async def submit_feedback(request: Request, body: FeedbackRequest):
+    """Record explicit 👍 (+1) or 👎 (-1) feedback into the LinUCB retrieval bandit."""
+
+    credentials = get_credentials_for(_session_id(request))
+    with use_credentials(credentials):
+        try:
+            outcome = record_user_feedback(body.decision_id.strip(), body.rating)
+        except ValueError as err:
+            return JSONResponse(
+                status_code=400,
+                content={"success": False, "error": str(err)},
+            )
+        except KeyError as err:
+            return JSONResponse(
+                status_code=404,
+                content={"success": False, "error": str(err)},
+            )
+
+    return JSONResponse(content={"success": True, **outcome})
+
+
+@app.get("/api/rl/stats")
+async def rl_stats(request: Request):
+    """Inspect current LinUCB retrieval arm pull counts and mean rewards."""
+
+    credentials = get_credentials_for(_session_id(request))
+    with use_credentials(credentials):
+        return JSONResponse(content=get_bandit().stats())
 
 
 @app.head("/", include_in_schema=False)

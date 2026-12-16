@@ -131,6 +131,14 @@ WARMUP_ON_STARTUP = (
 
 
 # =========================
+# Reinforcement Learning (LinUCB)
+# =========================
+
+RL_ENABLED = os.getenv("RL_ENABLED", "true").lower() not in ("false", "0", "no")
+RL_ALPHA = float(os.getenv("RL_ALPHA", "0.5"))
+
+
+# =========================
 # Cross-origin / cookies
 # =========================
 

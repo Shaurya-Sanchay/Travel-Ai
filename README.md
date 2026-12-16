@@ -34,7 +34,7 @@ Planning a trip usually means juggling half a dozen browser tabs — one for fli
 | ✈️ **Flights** | Likely airports, airlines on the route, typical duration and fare range |
 | 🏨 **Hotels** | Accommodation options matched to your destination and budget |
 | 🌤️ **Weather** | Current conditions and the forecast, with travel advice |
-| 📚 **Destination Guide (RAG+)** | Cited local tips from Wikivoyage (hybrid BM25 + ONNX vectors + reranking, with Tavily fallback) |
+| 📚 **Destination Guide (RAG+)** | Cited local tips from Wikivoyage (hybrid BM25 + ONNX vectors + adaptive LinUCB policy, with Tavily fallback) |
 | 🗺️ **Itinerary** | A realistic day-by-day plan grounded in retrieved guide snippets |
 | 📍 **Interactive Map** | Extracted itinerary stops geocoded and plotted by day on an OpenStreetMap Leaflet view |
 | 💰 **Budget** | An estimated breakdown of what the trip will cost |
@@ -170,6 +170,10 @@ Each result card includes a **Plan / Map** toggle:
 - Use the icons at the top of a result to **copy**, **download as Markdown** or **print**
 - Click **New trip** to start fresh
 - Switch between **light and dark mode** with the sun/moon icon in the top bar
+
+### Adaptive RAG+ Policy (Lightweight RL)
+
+`destination_guide` uses a pure-NumPy **LinUCB contextual bandit** ([src/rl/bandit.py](src/rl/bandit.py), zero extra LLM calls and negligible RAM) to select among 4 retrieval strategies (`hybrid_balanced`, `semantic_deep`, `keyword_focused`, `hybrid_plus_web`) based on query context. It updates online from an automatic geocode-grounding/latency reward plus optional **👍 / 👎** feedback in the UI (`POST /api/feedback`, stats at `GET /api/rl/stats`).
 
 ### Evaluation
 

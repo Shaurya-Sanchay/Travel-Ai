@@ -195,6 +195,7 @@ def map_stops_node(state: TravelState) -> dict:
     if not itinerary or not itinerary.strip():
         return {
             "map_points": [],
+            "extracted_stops_count": 0,
             "timings_ms": {"map_ms": int((time.perf_counter() - started) * 1000)},
         }
 
@@ -204,8 +205,10 @@ def map_stops_node(state: TravelState) -> dict:
     except Exception as error:
         logger.warning("Destination extraction failed during stop mapping: %s", error)
 
+    stops_count = 0
     try:
         stops = extract_stops(itinerary, user_query=user_query)
+        stops_count = len(stops)
         map_points = geocode_stops(stops, destination=destination)
     except Exception as error:
         logger.warning("Stop extraction/geocoding failed: %s", error)
@@ -213,6 +216,7 @@ def map_stops_node(state: TravelState) -> dict:
 
     return {
         "map_points": map_points,
+        "extracted_stops_count": stops_count,
         "timings_ms": {"map_ms": int((time.perf_counter() - started) * 1000)},
         "llm_calls": bump_llm_calls(state),
     }
