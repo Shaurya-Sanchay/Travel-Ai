@@ -37,6 +37,10 @@
   var credList      = $("credList");
   var settingsSave  = $("settingsSave");
 
+  var rlModal = $("rlModal");
+  var rlScrim = $("rlScrim");
+  var rlBody  = $("rlBody");
+
   /* ---------------- state ---------------- */
 
   var THEME_KEY = "travelai.theme";
@@ -367,7 +371,74 @@
 
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape" && !settingsModal.hidden) closeSettings();
+    if (e.key === "Escape" && rlModal && !rlModal.hidden) closeRlModal();
   });
+
+  /* ---------------- RL stats modal ---------------- */
+
+  function closeRlModal() {
+    if (!rlModal) return;
+    rlModal.hidden = true;
+    rlScrim.hidden = true;
+  }
+
+  function openRlModal() {
+    if (!rlModal) return;
+    rlModal.hidden = false;
+    rlScrim.hidden = false;
+    rlBody.innerHTML = "";
+    rlBody.appendChild(el("p", "cred-loading", "Loading LinUCB policy stats…"));
+
+    fetch("/api/rl/stats", { cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        rlBody.innerHTML = "";
+        var meta = el(
+          "p",
+          "rl-modal-meta",
+          data.algorithm + " · α = " + data.alpha + " · Total pulls: " + (data.total_pulls || 0)
+        );
+        rlBody.appendChild(meta);
+
+        var list = el("div", "rl-stats-list");
+        var arms = data.arms || {};
+        Object.keys(arms).forEach(function (name) {
+          var info = arms[name];
+          var row = el("div", "rl-arm-row");
+          var top = el("div", "rl-arm-top");
+          top.appendChild(el("strong", null, name));
+          top.appendChild(
+            el("span", "rl-arm-metrics", info.pulls + " pulls · mean reward " + Number(info.mean_reward || 0).toFixed(3))
+          );
+          row.appendChild(top);
+
+          var track = el("div", "rl-arm-track");
+          var fill = el("div", "rl-arm-fill");
+          var pct = Math.max(4, Math.min(100, Math.round((info.mean_reward || 0) * 100)));
+          fill.style.width = (info.pulls ? pct : 0) + "%";
+          track.appendChild(fill);
+          row.appendChild(track);
+
+          var cfg = info.config || {};
+          row.appendChild(
+            el(
+              "div",
+              "rl-arm-cfg",
+              "bm25=" + cfg.bm25_weight + " · dense=" + cfg.dense_weight + " · top_k=" + cfg.top_k + (cfg.force_tavily ? " · +Tavily" : "")
+            )
+          );
+          list.appendChild(row);
+        });
+        rlBody.appendChild(list);
+      })
+      .catch(function () {
+        rlBody.innerHTML = "";
+        rlBody.appendChild(el("p", "cred-loading", "Could not load RL stats."));
+      });
+  }
+
+  if ($("rlClose")) $("rlClose").addEventListener("click", closeRlModal);
+  if (rlScrim) rlScrim.addEventListener("click", closeRlModal);
 
   /* ============================================================
      message rendering
@@ -447,12 +518,20 @@
     avatar.appendChild(icon("M17.8 19.2 16 11l3.5-3.5a2.1 2.1 0 0 0-3-3L13 8 4.8 6.2a.8.8 0 0 0-.8 1.3L8 11l-2 2-2.2-.5a.6.6 0 0 0-.6 1L5 16l2.5 1.8a.6.6 0 0 0 1-.6L8 15l2-2 3.5 4a.8.8 0 0 0 1.3-.8Z"));
     head.appendChild(avatar);
 
+    var mapPoints = Array.isArray(result.map_points) ? result.map_points : [];
+    var citations = Array.isArray(result.guide_citations) ? result.guide_citations : [];
+
+    var metaParts = [];
+    if (result.__elapsedSec) metaParts.push("Ready in " + result.__elapsedSec + "s");
+    if (mapPoints.length) metaParts.push(mapPoints.length + " map stops");
+    if (citations.length) metaParts.push(citations.length + " sources");
+    if (result.llm_calls) metaParts.push(result.llm_calls + " LLM calls");
+
     var titleBox = el("div", "card-title");
     titleBox.appendChild(el("strong", null, "TravelAI"));
-    titleBox.appendChild(el("small", null, "Plan ready"));
+    titleBox.appendChild(el("small", null, metaParts.length ? metaParts.join(" · ") : "Plan ready"));
     head.appendChild(titleBox);
 
-    var mapPoints = Array.isArray(result.map_points) ? result.map_points : [];
     var tabs = el("div", "card-tabs");
     tabs.setAttribute("role", "tablist");
     tabs.setAttribute("aria-label", "Result view");
@@ -471,8 +550,18 @@
       mapTab.appendChild(el("span", "tab-count", String(mapPoints.length)));
     }
 
+    var detailsTab = el("button", "card-tab");
+    detailsTab.type = "button";
+    detailsTab.setAttribute("role", "tab");
+    detailsTab.setAttribute("aria-selected", "false");
+    detailsTab.appendChild(el("span", null, "Details"));
+    if (citations.length) {
+      detailsTab.appendChild(el("span", "tab-count", String(citations.length)));
+    }
+
     tabs.appendChild(planTab);
     tabs.appendChild(mapTab);
+    tabs.appendChild(detailsTab);
     head.appendChild(tabs);
 
     var tools = el("div", "card-tools");
@@ -515,13 +604,22 @@
     var mapPane = el("div", "map-pane");
     mapPane.hidden = true;
 
+    var detailsPane = el("div", "details-pane");
+    detailsPane.hidden = true;
+    buildDetailsPane(detailsPane, result, citations);
+
     body.appendChild(planPane);
     body.appendChild(mapPane);
+    body.appendChild(detailsPane);
     card.appendChild(body);
 
     if (result.rl && result.rl.decision_id) {
       var rlBar = el("div", "card-rl");
-      rlBar.appendChild(el("span", "rl-badge", "RAG policy: " + result.rl.arm));
+      var policyBtn = el("button", "rl-badge-btn", "RAG policy: " + result.rl.arm + " · View stats");
+      policyBtn.type = "button";
+      policyBtn.title = "Inspect LinUCB contextual bandit statistics";
+      policyBtn.addEventListener("click", openRlModal);
+      rlBar.appendChild(policyBtn);
 
       var rlActions = el("div", "rl-actions");
       var upBtn = el("button", "rl-btn", "👍 Helpful");
@@ -563,14 +661,20 @@
     var mapHandle = null;
 
     function showTab(view) {
+      var isPlan = view === "plan";
       var isMap = view === "map";
-      planTab.classList.toggle("is-active", !isMap);
-      planTab.setAttribute("aria-selected", isMap ? "false" : "true");
+      var isDetails = view === "details";
+
+      planTab.classList.toggle("is-active", isPlan);
+      planTab.setAttribute("aria-selected", isPlan ? "true" : "false");
       mapTab.classList.toggle("is-active", isMap);
       mapTab.setAttribute("aria-selected", isMap ? "true" : "false");
+      detailsTab.classList.toggle("is-active", isDetails);
+      detailsTab.setAttribute("aria-selected", isDetails ? "true" : "false");
 
-      planPane.hidden = isMap;
+      planPane.hidden = !isPlan;
       mapPane.hidden = !isMap;
+      detailsPane.hidden = !isDetails;
 
       if (isMap) {
         if (!mapHandle && window.TravelMap) {
@@ -589,11 +693,60 @@
 
     planTab.addEventListener("click", function () { showTab("plan"); });
     mapTab.addEventListener("click", function () { showTab("map"); });
+    detailsTab.addEventListener("click", function () { showTab("details"); });
 
     var wrap = el("div", "msg");
     wrap.appendChild(card);
     messages.appendChild(wrap);
     return wrap;
+  }
+
+  function buildDetailsPane(container, result, citations) {
+    if (citations.length) {
+      var srcSec = el("section", "detail-section");
+      srcSec.appendChild(el("h4", "detail-heading", "📚 Retrieved Guide Sources (" + citations.length + ")"));
+      var srcList = el("div", "source-list");
+      citations.forEach(function (c) {
+        var item = c.url ? document.createElement("a") : el("div");
+        item.className = "source-chip";
+        if (c.url) {
+          item.href = c.url;
+          item.target = "_blank";
+          item.rel = "noopener";
+        }
+        item.appendChild(el("span", "source-id", "[" + c.id + "]"));
+        item.appendChild(el("span", "source-label", c.label || c.source || "Guide"));
+        srcList.appendChild(item);
+      });
+      srcSec.appendChild(srcList);
+      container.appendChild(srcSec);
+    }
+
+    var timings = result.timings_ms || {};
+    var timingKeys = Object.keys(timings);
+    if (timingKeys.length) {
+      var tSec = el("section", "detail-section");
+      tSec.appendChild(el("h4", "detail-heading", "⏱️ Pipeline Timings"));
+      var tRow = el("div", "timing-pills");
+      timingKeys.forEach(function (k) {
+        tRow.appendChild(el("span", "timing-pill", k.replace("_ms", "") + ": " + timings[k] + " ms"));
+      });
+      tSec.appendChild(tRow);
+      container.appendChild(tSec);
+    }
+
+    var sections = [
+      { title: "✈️ Flight Agent Output", data: result.flight_results },
+      { title: "🏨 Hotel Agent Output", data: result.hotel_results },
+      { title: "🌤️ Weather Agent Output", data: result.weather_results }
+    ];
+
+    sections.forEach(function (s) {
+      var sec = el("section", "detail-section");
+      sec.appendChild(el("h4", "detail-heading", s.title));
+      sec.appendChild(mdBlock(s.data, "No data returned."));
+      container.appendChild(sec);
+    });
   }
 
   function renderError(message, kind) {
@@ -730,6 +883,7 @@
     autosize();
     setBusy(true);
 
+    var startedAt = Date.now();
     renderUser(message);
     updateEmptyState();
     var pipeline = renderPipeline();
@@ -762,6 +916,7 @@
         pipeline.node.remove();
 
         data.__query = message;
+        data.__elapsedSec = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
         threadId = data.thread_id || threadId;
 
         // A rendering bug here must not be reported as an agent failure.

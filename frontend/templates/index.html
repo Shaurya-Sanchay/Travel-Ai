@@ -91,11 +91,23 @@
 
         <!-- ---------- empty / hero state ---------- -->
         <section class="hero" id="hero">
+          <div class="hero-pill">
+            <span class="hero-pill-dot" aria-hidden="true"></span>
+            <span>Multi-Agent LangGraph &middot; Wikivoyage RAG+ &middot; LinUCB RL</span>
+          </div>
           <h2>Tell us the trip.<br />We&rsquo;ll handle the <span class="grad">logistics</span>.</h2>
           <p class="hero-sub">
-            Flights, hotels, weather and a realistic day-by-day itinerary — researched
-            by specialised agents and assembled into one plan.
+            Flights, hotels, weather, cited local guides and an interactive day-by-day map &mdash;
+            researched by specialised agents and assembled into one actionable plan.
           </p>
+
+          <div class="hero-features" aria-hidden="true">
+            <span class="hero-feat">✈️ Flights</span>
+            <span class="hero-feat">🏨 Hotels</span>
+            <span class="hero-feat">🌤️ Weather</span>
+            <span class="hero-feat">📚 Cited Guides</span>
+            <span class="hero-feat">🗺️ Interactive Map</span>
+          </div>
 
           <div class="suggestions" id="suggestions">
             <button class="suggestion" type="button" data-prompt="Plan a 7 day Japan trip from Dhaka in April with a mid-range budget, focused on food and temples.">
@@ -104,6 +116,7 @@
                 <strong>7 days in Japan</strong>
                 <small>From Dhaka · food &amp; temples</small>
               </span>
+              <span class="suggestion-arrow" aria-hidden="true">&rarr;</span>
             </button>
             <button class="suggestion" type="button" data-prompt="I want a 5 day Paris trip in July from Delhi. Find flights, hotels near the centre and an itinerary under $2000.">
               <span class="suggestion-emoji">🗼</span>
@@ -111,6 +124,7 @@
                 <strong>Paris under $2000</strong>
                 <small>5 days · July · from Delhi</small>
               </span>
+              <span class="suggestion-arrow" aria-hidden="true">&rarr;</span>
             </button>
             <button class="suggestion" type="button" data-prompt="Plan a 4 day beach getaway to Bali from Singapore next month for two people, relaxed pace.">
               <span class="suggestion-emoji">🏝️</span>
@@ -118,6 +132,7 @@
                 <strong>Bali long weekend</strong>
                 <small>4 days · 2 travellers</small>
               </span>
+              <span class="suggestion-arrow" aria-hidden="true">&rarr;</span>
             </button>
             <button class="suggestion" type="button" data-prompt="Plan a 10 day Europe rail trip from London covering Amsterdam, Berlin and Prague on a backpacker budget.">
               <span class="suggestion-emoji">🚆</span>
@@ -125,6 +140,7 @@
                 <strong>Europe by rail</strong>
                 <small>10 days · backpacker</small>
               </span>
+              <span class="suggestion-arrow" aria-hidden="true">&rarr;</span>
             </button>
           </div>
         </section>
@@ -219,6 +235,21 @@
         <span class="spinner" aria-hidden="true"></span>
       </button>
     </div>
+  </div>
+
+  <!-- ============ RL STATS MODAL ============ -->
+  <div class="modal-scrim" id="rlScrim" hidden></div>
+  <div class="modal" id="rlModal" role="dialog" aria-modal="true" aria-labelledby="rlTitle" hidden>
+    <div class="modal-head">
+      <div class="modal-heading">
+        <h2 id="rlTitle">Adaptive RAG+ Policy (LinUCB)</h2>
+        <p>Live contextual bandit statistics learned from automatic grounding/latency rewards and user feedback.</p>
+      </div>
+      <button class="icon-btn" id="rlClose" type="button" aria-label="Close RL stats">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="modal-body" id="rlBody"></div>
   </div>
 
   <!-- toast -->

@@ -155,6 +155,22 @@
       return { point: pt, marker: marker, chip: chip, day: Number(pt.day) || 1 };
     });
 
+    /* Draw subtle route polylines connecting stops within each day */
+    var routesByDay = {};
+    days.forEach(function (d) {
+      var dayCoords = entries
+        .filter(function (e) { return e.day === d; })
+        .map(function (e) { return [e.point.lat, e.point.lng]; });
+      if (dayCoords.length >= 2) {
+        routesByDay[d] = L.polyline(dayCoords, {
+          color: colorForDay(d),
+          weight: 2.5,
+          opacity: 0.72,
+          dashArray: "5, 6"
+        }).addTo(map);
+      }
+    });
+
     function fitEntries(visible) {
       if (!visible.length) return;
       if (visible.length === 1) {
@@ -172,6 +188,14 @@
     function selectDay(targetDay) {
       pillButtons.forEach(function (item) {
         item.btn.classList.toggle("is-active", item.day === targetDay);
+      });
+
+      Object.keys(routesByDay).forEach(function (dKey) {
+        var dNum = Number(dKey);
+        var line = routesByDay[dKey];
+        var showLine = targetDay === null || dNum === targetDay;
+        if (showLine && !map.hasLayer(line)) line.addTo(map);
+        if (!showLine && map.hasLayer(line)) map.removeLayer(line);
       });
 
       var visible = [];
