@@ -135,6 +135,9 @@ def _ensure_optional_stubs() -> None:
 _ensure_optional_stubs()
 
 from src.eval.evaluate import (  # noqa: E402
+    benchmark_confidence_sweep,
+    benchmark_linucb_bandit,
+    benchmark_retrieval_ablation,
     compare_rag_vs_no_rag,
     compute_geocode_grounding,
     evaluate_retrieval_hit_at_k,
@@ -246,3 +249,45 @@ def test_compare_rag_vs_no_rag():
     assert report["rag_on"]["grounding_rate"] == 1.0
     assert report["rag_off"]["grounding_rate"] == 0.5
     assert report["delta_grounding_rate"] == 0.5
+
+
+def test_benchmark_ablation_sweep_and_linucb_simulation():
+    chunks = [
+        {"id": 0, "city": "Paris", "section": "See", "category": "sights", "text": "The Louvre Museum displays the Mona Lisa."},
+        {"id": 1, "city": "Paris", "section": "Eat", "category": "food", "text": "Le Marais bakeries and bistros."},
+        {"id": 2, "city": "Paris", "section": "Transit", "category": "transit", "text": "Metro and RER trains from CDG."},
+        {"id": 3, "city": "Paris", "section": "Sleep", "category": "hotels", "text": "Boutique hotels in Saint-Germain."},
+    ]
+    embeddings = np.array(
+        [[1.0, 0.0], [0.2, 0.98], [0.1, 0.99], [0.0, 1.0]],
+        dtype=np.float32,
+    )
+    index = KnowledgeBaseIndex(chunks=chunks, embeddings=embeddings)
+    eval_set = [
+        {"kind": "in_kb", "city": "Paris", "query": "art museum", "categories": ["sights"], "expected_terms": ["louvre"]},
+        {"kind": "out_of_kb", "city": "Santorini", "query": "caldera", "categories": ["sights"], "expected_terms": []},
+        {"kind": "negative", "city": "Paris", "query": "ski slopes", "categories": ["activities"], "expected_terms": []},
+    ]
+
+    ablation = benchmark_retrieval_ablation(
+        index,
+        eval_set=eval_set,
+        k=3,
+        embed_fn=lambda _: np.array([1.0, 0.0], dtype=np.float32),
+        include_reranker=False,
+    )
+    assert set(ablation["modes"]) == {"bm25_only", "vector_only", "hybrid_rrf"}
+    assert ablation["modes"]["hybrid_rrf"]["hit_at_k"] == 1.0
+
+    sweep = benchmark_confidence_sweep(
+        [
+            {"kind": "in_kb", "confidence": -2.0},
+            {"kind": "negative", "confidence": -11.0},
+        ],
+        thresholds=(-12.0, -9.5, 0.0),
+    )
+    assert sweep[1] == {"threshold": -9.5, "in_kb_kept_rate": 1.0, "negative_rejected_rate": 1.0}
+
+    sim = benchmark_linucb_bandit(rounds=120, seed=7)
+    assert sim["linucb"]["mean_reward"] > sim["fixed_hybrid_balanced"]["mean_reward"]
+    assert sim["linucb"]["cumulative_regret"] < sim["random"]["cumulative_regret"]

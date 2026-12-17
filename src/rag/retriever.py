@@ -295,11 +295,13 @@ class KnowledgeBaseIndex:
         )
 
         # Dense (cosine) ranking over candidate indices
-        query_vec = (
-            embed_fn(query)
-            if embed_fn is not None
-            else _embed_query(query, self.embed_model)
-        )
+        query_vec = None
+        if float(dense_weight) > 0:
+            query_vec = (
+                embed_fn(query)
+                if embed_fn is not None
+                else _embed_query(query, self.embed_model)
+            )
         dense_ranked: list[int] = []
         dense_scores_map: dict[int, float] = {}
         if query_vec is not None and len(self.embeddings) == len(self.chunks):

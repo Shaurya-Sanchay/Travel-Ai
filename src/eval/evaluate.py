@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import random
 import statistics
 import sys
 import time
@@ -24,6 +25,7 @@ from src.config import settings
 from src.geo.geocode import geocode_place
 from src.geo.stops import extract_stops
 from src.rag.retriever import KnowledgeBaseIndex, get_kb_index
+from src.rl.bandit import LinUCBBandit, RETRIEVAL_ARMS
 
 DEFAULT_RETRIEVAL_EVAL_SET = [
     # ---- 30 paraphrased in-KB questions ----
@@ -113,11 +115,13 @@ def evaluate_retrieval_hit_at_k(
     index: KnowledgeBaseIndex,
     eval_set: Optional[list[dict]] = None,
     k: int = 5,
+    bm25_weight: float = 1.0,
+    dense_weight: float = 1.0,
     embed_fn: Any = None,
     rerank_fn: Any = None,
 ) -> dict:
     """
-    Compute Hit@K, MRR@K, out-of-KB miss detection, and confidence distributions.
+    Compute Hit@K, MRR@K, latency, out-of-KB miss detection, and confidence distributions.
     """
 
     questions = eval_set or DEFAULT_RETRIEVAL_EVAL_SET
@@ -141,19 +145,24 @@ def evaluate_retrieval_hit_at_k(
 
     negative_total = 0
     negative_scores: list[float] = []
+    latencies_ms: list[float] = []
     details: list[dict] = []
 
     for item in questions:
         kind = item.get("kind", "in_kb")
         expected = [t.lower() for t in item.get("expected_terms", [])]
+        t0 = time.perf_counter()
         out = index.search(
             query=item["query"],
             city=item.get("city"),
             categories=item.get("categories"),
             top_k=k,
+            bm25_weight=bm25_weight,
+            dense_weight=dense_weight,
             embed_fn=embed_fn,
             rerank_fn=rerank_fn,
         )
+        latencies_ms.append((time.perf_counter() - t0) * 1000.0)
         results = out["results"]
         confidence = float(out["confidence"])
 
@@ -202,12 +211,17 @@ def evaluate_retrieval_hit_at_k(
         sum(1 for s in negative_scores if s < threshold) if negative_scores else 0
     )
 
+    sorted_lats = sorted(latencies_ms)
+    p95_idx = min(len(sorted_lats) - 1, max(0, int(math.ceil(0.95 * len(sorted_lats))) - 1))
+
     return {
         "k": k,
         "total_n": len(questions),
         "in_kb_n": in_kb_total,
         "hit_at_k": round(in_kb_hits / in_kb_total, 4) if in_kb_total else 0.0,
         "mrr_at_k": round(in_kb_rr_sum / in_kb_total, 4) if in_kb_total else 0.0,
+        "mean_latency_ms": round(statistics.mean(latencies_ms), 2) if latencies_ms else 0.0,
+        "p95_latency_ms": round(sorted_lats[p95_idx], 2) if sorted_lats else 0.0,
         "out_of_kb_n": out_of_kb_total,
         "out_of_kb_fallback_rate": (
             round(out_of_kb_missed_cleanly / out_of_kb_total, 4)
@@ -394,13 +408,187 @@ def _current_rss_mb() -> float:
     return round(usage / (1024 * 1024 if sys.platform == "darwin" else 1024), 2)
 
 
+def benchmark_confidence_sweep(
+    details: list[dict],
+    thresholds: tuple[float, ...] = (-12.0, -10.5, -9.5, -8.0, -5.0, 0.0),
+) -> list[dict]:
+    """Sweep RAG_MIN_CONFIDENCE values across scored in-KB and negative queries."""
+
+    in_kb_scores = [d["confidence"] for d in details if d.get("kind") == "in_kb"]
+    neg_scores = [d["confidence"] for d in details if d.get("kind") == "negative"]
+
+    rows: list[dict] = []
+    for thresh in thresholds:
+        kept = (
+            round(sum(1 for s in in_kb_scores if s >= thresh) / len(in_kb_scores), 4)
+            if in_kb_scores
+            else 0.0
+        )
+        rejected = (
+            round(sum(1 for s in neg_scores if s < thresh) / len(neg_scores), 4)
+            if neg_scores
+            else 0.0
+        )
+        rows.append(
+            {
+                "threshold": thresh,
+                "in_kb_kept_rate": kept,
+                "negative_rejected_rate": rejected,
+            }
+        )
+    return rows
+
+
+def benchmark_retrieval_ablation(
+    index: KnowledgeBaseIndex,
+    eval_set: Optional[list[dict]] = None,
+    k: int = 5,
+    embed_fn: Any = None,
+    include_reranker: bool = True,
+) -> dict:
+    """
+    Compare BM25-only, Vector-only, Hybrid RRF, and Hybrid RRF + Reranker
+    on the same query set.
+    """
+
+    modes = [
+        ("bm25_only", 1.0, 0.0, False),
+        ("vector_only", 0.0, 1.0, False),
+        ("hybrid_rrf", 1.0, 1.0, False),
+    ]
+    if include_reranker:
+        modes.append(("hybrid_plus_reranker", 1.0, 1.0, True))
+
+    original_rerank = settings.RAG_ENABLE_RERANKER
+    results: dict[str, Any] = {}
+    sweep: list[dict] = []
+
+    try:
+        for label, bm25_w, dense_w, use_rerank in modes:
+            settings.RAG_ENABLE_RERANKER = use_rerank
+            out = evaluate_retrieval_hit_at_k(
+                index,
+                eval_set=eval_set,
+                k=k,
+                bm25_weight=bm25_w,
+                dense_weight=dense_w,
+                embed_fn=embed_fn,
+                rerank_fn=(None if use_rerank else (lambda _, hits: (hits, False))),
+            )
+            summary = {key: val for key, val in out.items() if key != "details"}
+            results[label] = summary
+            if use_rerank:
+                sweep = benchmark_confidence_sweep(out["details"])
+    finally:
+        settings.RAG_ENABLE_RERANKER = original_rerank
+
+    return {"k": k, "modes": results, "confidence_sweep": sweep}
+
+
+def benchmark_linucb_bandit(rounds: int = 200, seed: int = 42) -> dict:
+    """
+    Offline simulation comparing LinUCB vs. Fixed hybrid_balanced vs. Random arm
+    selection across 3 realistic travel query regimes.
+    """
+
+    rng = random.Random(seed)
+    regimes = [
+        # (context_features, expected_reward_by_arm)
+        (
+            [1.0, 1.0, 0.0, 1.0, 0.7, 1.0],  # paraphrased in-KB trip
+            {
+                "hybrid_balanced": 0.78,
+                "semantic_deep": 0.92,
+                "keyword_focused": 0.68,
+                "hybrid_plus_web": 0.72,
+            },
+        ),
+        (
+            [1.0, 1.0, 1.0, 0.0, 0.4, 0.0],  # multi-city keyword trip
+            {
+                "hybrid_balanced": 0.76,
+                "semantic_deep": 0.65,
+                "keyword_focused": 0.90,
+                "hybrid_plus_web": 0.74,
+            },
+        ),
+        (
+            [1.0, 0.0, 0.0, 1.0, 0.5, 1.0],  # out-of-KB destination needing web
+            {
+                "hybrid_balanced": 0.45,
+                "semantic_deep": 0.42,
+                "keyword_focused": 0.40,
+                "hybrid_plus_web": 0.88,
+            },
+        ),
+    ]
+
+    bandit = LinUCBBandit(alpha=settings.RL_ALPHA)
+    arm_names = [a.name for a in RETRIEVAL_ARMS]
+
+    linucb_rewards: list[float] = []
+    fixed_rewards: list[float] = []
+    random_rewards: list[float] = []
+    optimal_hits_tail: list[int] = []
+    oracle_total = 0.0
+
+    for step in range(rounds):
+        features, reward_map = rng.choice(regimes)
+        best_arm = max(reward_map, key=lambda name: reward_map[name])
+        oracle_r = reward_map[best_arm]
+        oracle_total += oracle_r
+
+        noise = rng.gauss(0.0, 0.03)
+        chosen_arm, _ = bandit.select_arm(features)
+        r_linucb = max(0.0, min(1.0, reward_map[chosen_arm.name] + noise))
+        bandit.update(chosen_arm.name, features, r_linucb)
+        linucb_rewards.append(r_linucb)
+
+        if step >= max(0, rounds - 50):
+            optimal_hits_tail.append(1 if chosen_arm.name == best_arm else 0)
+
+        r_fixed = max(0.0, min(1.0, reward_map["hybrid_balanced"] + noise))
+        fixed_rewards.append(r_fixed)
+
+        rand_arm = rng.choice(arm_names)
+        r_rand = max(0.0, min(1.0, reward_map[rand_arm] + noise))
+        random_rewards.append(r_rand)
+
+    linucb_total = sum(linucb_rewards)
+    fixed_total = sum(fixed_rewards)
+    random_total = sum(random_rewards)
+
+    return {
+        "rounds": rounds,
+        "oracle_mean_reward": round(oracle_total / rounds, 4),
+        "linucb": {
+            "mean_reward": round(linucb_total / rounds, 4),
+            "cumulative_regret": round(oracle_total - linucb_total, 2),
+            "optimal_arm_rate_last_50": round(
+                sum(optimal_hits_tail) / len(optimal_hits_tail), 4
+            )
+            if optimal_hits_tail
+            else 0.0,
+            "arm_pulls": {k: v["pulls"] for k, v in bandit.stats()["arms"].items()},
+        },
+        "fixed_hybrid_balanced": {
+            "mean_reward": round(fixed_total / rounds, 4),
+            "cumulative_regret": round(oracle_total - fixed_total, 2),
+        },
+        "random": {
+            "mean_reward": round(random_total / rounds, 4),
+            "cumulative_regret": round(oracle_total - random_total, 2),
+        },
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Evaluate TravelAI RAG retrieval (Hit@K) and geocode grounding."
+        description="Evaluate TravelAI RAG retrieval (Hit@K), benchmarks, and geocode grounding."
     )
     parser.add_argument(
         "--mode",
-        choices=["retrieval", "grounding", "all"],
+        choices=["retrieval", "grounding", "benchmark", "all"],
         default="retrieval",
         help="Which evaluation to run.",
     )
@@ -418,6 +606,17 @@ def main() -> None:
         else:
             report["retrieval"] = evaluate_retrieval_hit_at_k(index, k=args.k)
             report["peak_rss_mb"] = _current_rss_mb()
+
+    if args.mode in ("benchmark", "all"):
+        index = get_kb_index()
+        if index is None:
+            report["retrieval_ablation"] = {
+                "error": "Knowledge base index not found. Run `python -m src.rag.build_kb` first."
+            }
+        else:
+            report["retrieval_ablation"] = benchmark_retrieval_ablation(index, k=args.k)
+            report["peak_rss_mb"] = _current_rss_mb()
+        report["rl_bandit_simulation"] = benchmark_linucb_bandit()
 
     if args.mode in ("grounding", "all"):
         report["grounding"] = compare_rag_vs_no_rag()

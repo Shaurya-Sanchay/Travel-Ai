@@ -181,15 +181,39 @@ Run retrieval Hit@K / MRR@K against the Wikivoyage KB, or compare geocode ground
 
 ```bash
 uv run python -m src.eval.evaluate --mode retrieval --k 5
+uv run python -m src.eval.evaluate --mode benchmark --k 5
 uv run python -m src.eval.evaluate --mode grounding
 ```
 
-#### Offline Retrieval Evaluation Results (`n = 45`, Wikivoyage 30-City KB, `4,235` chunks)
+#### Retrieval Ablation Benchmark (`n = 45`, `4,235`-chunk Wikivoyage KB)
 
-| Configuration | In-KB Hit@5 (`n=30`) | In-KB MRR@5 (`n=30`) | Out-of-KB Fallback (`n=10`) | Negative Rejected (`n=5`, `RAG_MIN_CONFIDENCE=-9.5`) | Peak RSS RAM |
+| Mode | In-KB Hit@5 (`n=30`) | In-KB MRR@5 (`n=30`) | Mean / p95 Latency | Out-of-KB Fallback (`n=10`) | Negative Rejected (`n=5`) |
 |---|---:|---:|---:|---:|---:|
-| Hybrid BM25 + `bge-small-en-v1.5` (`RAG_ENABLE_RERANKER=false`) | `1.000` (`30/30`) | `0.9667` | `1.000` (`10/10`) | — *(RRF rank score only)* | `390.48 MB` |
-| + `ms-marco-MiniLM-L-6-v2` Reranker (`RAG_ENABLE_RERANKER=true`) | `1.000` (`30/30`) | `0.9278` | `1.000` (`10/10`) | `1.000` (`5/5`, `30/30` in-KB kept) | `699.36 MB` |
+| `bm25_only` | `1.000` | `0.8944` | `5.65 ms` / `9.18 ms` | `1.000` | — |
+| `vector_only` (`bge-small-en-v1.5`) | `1.000` | `0.8444` | `27.37 ms` / `31.78 ms` | `1.000` | — |
+| **`hybrid_rrf`** *(default in Docker)* | **`1.000`** | **`0.9667`** | `14.99 ms` / `22.71 ms` | `1.000` | — *(RRF rank score)* |
+| `hybrid_plus_reranker` (`MiniLM-L-6-v2`) | `1.000` | `0.9278` | `591.19 ms` / `994.21 ms` | `1.000` | **`1.000`** (`30/30` kept at `-9.5`) |
+
+> Peak RSS: `390.48 MB` without reranker (`RAG_ENABLE_RERANKER=false`) vs. `710.31 MB` with reranker loaded (`RAG_ENABLE_RERANKER=true`).
+
+#### Confidence Threshold Sweep (`RAG_MIN_CONFIDENCE`, Reranker ON)
+
+| Threshold | In-KB Kept (`n=30`) | Negative Rejected (`n=5`) |
+|---:|---:|---:|
+| `-12.0` | `1.000` | `0.000` |
+| **`-10.5` / `-9.5`** | **`1.000`** | **`1.000`** |
+| `-8.0` | `0.900` | `1.000` |
+| `-5.0` | `0.633` | `1.000` |
+| `0.0` | `0.167` | `1.000` |
+
+#### LinUCB Contextual Bandit Simulation (`200` rounds, `3` trip regimes)
+
+| Policy | Mean Reward | Cumulative Regret | Optimal Arm Rate (last 50) |
+|---|---:|---:|---:|
+| Oracle (upper bound) | `0.9007` | `0.00` | `1.000` |
+| **LinUCB (`alpha=0.5`)** | **`0.8803`** | **`4.08`** | **`0.980`** |
+| Random selection | `0.7084` | `38.46` | — |
+| Fixed `hybrid_balanced` | `0.6736` | `45.42` | — |
 
 #### Live End-to-End Scenarios Verified (`http://127.0.0.1:8000/api/travel`)
 
