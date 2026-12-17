@@ -302,6 +302,14 @@ Open an [issue](https://github.com/Shaurya-Sanchay/Travel-Ai/issues).
 For bugs, include what you did, what you expected, what happened instead, and
 any error output from the terminal.
 
+## ✍️ Authors <a name = "authors"></a>
+
+- **[Shaurya Sanchay](https://github.com/Shaurya-Sanchay)** — Maintainer of **TravelAI**, extending the multi-agent planner with:
+  - Hybrid BM25 + ONNX (`fastembed`) Wikivoyage **RAG+** destination guide, query rewriting, Tavily fallback, and inline citations
+  - Lightweight NumPy **LinUCB** contextual bandit for adaptive retrieval (`POST /api/feedback`, `GET /api/rl/stats`)
+  - Structured itinerary stop extraction, Nominatim/Photon geocoding with Redis caching, proxy-aware `/api/geocode` rate limiting, and the **Leaflet** OpenStreetMap **Plan / Map** view
+  - 45-question retrieval & geocode-grounding evaluation harness, memory profiling, and GitHub Actions CI + Docker build verification
+
 ## 🎉 Acknowledgements <a name = "acknowledgement"></a>
 
 - Originally based on [TravelBrain](https://github.com/KalyanM45/TravelBrain-Multi-Agent-AI-Travel-Planner) by [KalyanM45](https://github.com/KalyanM45)
