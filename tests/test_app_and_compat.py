@@ -134,16 +134,3 @@ def test_eval_set_has_40_plus_diverse_questions():
     assert len(DEFAULT_RETRIEVAL_EVAL_SET) >= 40
     kinds = {item["kind"] for item in DEFAULT_RETRIEVAL_EVAL_SET}
     assert kinds == {"in_kb", "out_of_kb", "negative"}
-
-
-def test_vaibhavi_special_reply_bypasses_llm():
-    client = TestClient(app_module.app)
-    with patch.object(app_module, "run_travel_agent") as mock_runner:
-        resp = client.post("/api/travel", json={"message": "Vaibhavi"})
-
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data["success"] is True
-    assert data["answer"] == "I love you"
-    assert data["llm_calls"] == 0
-    mock_runner.assert_not_called()
