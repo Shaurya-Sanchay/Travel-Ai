@@ -42,10 +42,11 @@ Thumbs.db
 # Claude / agent scratch
 .claude/
 
-# Docker's own files
+# Docker & deployment configs
 Dockerfile
 docker-compose*.yml
 .dockerignore
+render.yaml
 
 # Docs
 LICENSE

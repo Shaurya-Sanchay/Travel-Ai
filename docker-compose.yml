@@ -21,7 +21,10 @@ services:
 
     environment:
       # Overrides the .env value: inside the compose network Redis is
-      # reachable by service name, not on localhost.
+      # reachable by service name, not on localhost. DATABASE_URL keeps
+      # its .env value by default while allowing shell overrides (e.g. for
+      # --profile local-db).
+      DATABASE_URL: ${DATABASE_URL:-}
       REDIS_URL: redis://redis:6379/0
       CACHE_ENABLED: "true"
       HOST: 0.0.0.0

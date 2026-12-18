@@ -1,0 +1,51 @@
+# Render Blueprint for TravelAI
+# Deploy: https://dashboard.render.com/blueprint/new?repo=https://github.com/Shaurya-Sanchay/Travel-Ai
+
+services:
+  - type: web
+    name: travelai-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: travelai-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: travelai-redis
+          property: connectionString
+      - key: CACHE_ENABLED
+        value: "true"
+      - key: RAG_ENABLE_RERANKER
+        value: "false"
+      - key: WARMUP_ON_STARTUP
+        value: "true"
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: GROQ_MODEL
+        value: "openai/gpt-oss-20b"
+      - key: GROQ_API_KEY
+        sync: false
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: AVIATIONSTACK_API_KEY
+        sync: false
+      - key: OPENWEATHER_API_KEY
+        sync: false
+
+  - type: keyvalue
+    name: travelai-redis
+    plan: free
+    ipAllowList: []
+    maxmemoryPolicy: allkeys-lru
+
+databases:
+  - name: travelai-db
+    databaseName: travelai
+    user: travelai
+    plan: free
