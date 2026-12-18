@@ -2,9 +2,11 @@ from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 import os
 from pathlib import Path
+import re
 import threading
 import time
 import traceback
+import uuid
 import uvicorn
 
 from fastapi import FastAPI, Request, Response
@@ -211,6 +213,15 @@ async def reset_config(request: Request):
 # Planning
 # =========================
 
+def _special_reply(message: str) -> str | None:
+    """Return a configured custom reply before invoking the travel agent."""
+
+    if re.search(r"\bvaibhavi\b", message, re.IGNORECASE):
+        return "I love you"
+
+    return None
+
+
 @app.post("/api/travel")
 async def travel_planner(request: Request, request_data: TravelRequest):
     credentials = get_credentials_for(_session_id(request))
@@ -224,6 +235,25 @@ async def travel_planner(request: Request, request_data: TravelRequest):
                 content={
                     "success": False,
                     "error": "Message cannot be empty."
+                }
+            )
+
+        custom_answer = _special_reply(user_message)
+        if custom_answer is not None:
+            return JSONResponse(
+                content={
+                    "success": True,
+                    "thread_id": request_data.thread_id or str(uuid.uuid4()),
+                    "answer": custom_answer,
+                    "flight_results": "",
+                    "hotel_results": "",
+                    "weather_results": "",
+                    "guide_citations": [],
+                    "itinerary": "",
+                    "map_points": [],
+                    "timings_ms": {},
+                    "rl": None,
+                    "llm_calls": 0,
                 }
             )
 
