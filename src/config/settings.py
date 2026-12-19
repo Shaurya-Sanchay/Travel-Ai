@@ -94,7 +94,7 @@ CACHE_TTL_GEOCODE = int(os.getenv("CACHE_TTL_GEOCODE", str(30 * 24 * 3600)))
 
 GEOCODE_USER_AGENT = os.getenv(
     "GEOCODE_USER_AGENT",
-    "TravelAI/1.0",
+    "TravelAI/1.0 (+https://github.com/Shaurya-Sanchay/Travel-Ai)",
 )
 NOMINATIM_URL = os.getenv(
     "NOMINATIM_URL",
