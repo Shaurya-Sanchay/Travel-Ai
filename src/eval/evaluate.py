@@ -1,13 +1,12 @@
 """
 Evaluation harness reusing TravelAI's retriever, stop extractor, and geocoder.
 
-1. Retrieval Hit@K / MRR@K on a 45-question suite:
+1. Retrieval Hit@K / MRR@K on a 70-question suite:
    - 30 paraphrased in-KB travel questions (no verbatim snippet copying)
-   - 10 out-of-KB destinations (testing KB miss -> Tavily fallback routing)
-   - 5 negative/irrelevant queries inside in-KB cities (for confidence tuning)
-2. Confidence threshold tuning (RAG_MIN_CONFIDENCE) and RSS memory measurement.
-3. Geocode grounding rate (hallucination proxy): fraction of extracted itinerary
-   stops that geocode inside the destination, comparing RAG on vs. RAG off.
+   - 10 out-of-KB destinations (testing missing-city -> Tavily fallback routing)
+   - 30 negative/irrelevant queries inside in-KB cities (15 calibration + 15 held-out test)
+2. Confidence threshold tuning (dense cosine & cross-encoder) and RSS memory profiling.
+3. Geocode grounding rate with strict city-radius bounds (default 35 km), comparing RAG on vs. off.
 """
 
 from __future__ import annotations
@@ -70,18 +69,43 @@ DEFAULT_RETRIEVAL_EVAL_SET = [
     {"kind": "out_of_kb", "city": "Nairobi", "query": "national park safari near the city and giraffe center", "categories": ["activities"], "expected_terms": []},
     {"kind": "out_of_kb", "city": "Edinburgh", "query": "volcanic castle rock, Royal Mile closes, and Arthur's Seat hike", "categories": ["sights"], "expected_terms": []},
     {"kind": "out_of_kb", "city": "Stockholm", "query": "Gamla Stan cobblestone lanes and Vasa warship museum", "categories": ["sights"], "expected_terms": []},
-    # ---- 5 negative/irrelevant queries inside in-KB cities (for confidence threshold tuning) ----
-    {"kind": "negative", "city": "Bangkok", "query": "alpine ski resorts, snowboards, and glacier gondola lifts", "categories": ["activities"], "expected_terms": []},
-    {"kind": "negative", "city": "Zurich", "query": "tropical coral reef scuba diving and palm-fringed surf beaches", "categories": ["activities"], "expected_terms": []},
-    {"kind": "negative", "city": "Prague", "query": "deep-sea whale watching and ocean surfing schools", "categories": ["activities"], "expected_terms": []},
-    {"kind": "negative", "city": "Cairo", "query": "polar bear tundra expeditions and northern lights igloos", "categories": ["activities"], "expected_terms": []},
-    {"kind": "negative", "city": "Kathmandu", "query": "Mediterranean cruise ship port terminals and beach clubs", "categories": ["transit"], "expected_terms": []},
+    # ---- 30 negative/irrelevant queries inside in-KB cities (15 cal + 15 held-out test) ----
+    {"kind": "negative", "split": "cal", "city": "Bangkok", "query": "alpine ski resorts, snowboards, and glacier gondola lifts", "categories": ["activities"], "expected_terms": []},
+    {"kind": "negative", "split": "cal", "city": "Zurich", "query": "tropical coral reef scuba diving and palm-fringed surf beaches", "categories": ["activities"], "expected_terms": []},
+    {"kind": "negative", "split": "cal", "city": "Prague", "query": "deep-sea whale watching and ocean surfing schools", "categories": ["activities"], "expected_terms": []},
+    {"kind": "negative", "split": "cal", "city": "Cairo", "query": "polar bear tundra expeditions and northern lights igloos", "categories": ["activities"], "expected_terms": []},
+    {"kind": "negative", "split": "cal", "city": "Kathmandu", "query": "Mediterranean cruise ship port terminals and beach clubs", "categories": ["transit"], "expected_terms": []},
+    {"kind": "negative", "split": "cal", "city": "Paris", "query": "active volcano crater hiking and hot lava viewing tours", "categories": ["activities"], "expected_terms": []},
+    {"kind": "negative", "split": "cal", "city": "Tokyo", "query": "African Savanna Big Five jeep safaris and Serengeti tented camps", "categories": ["activities"], "expected_terms": []},
+    {"kind": "negative", "split": "cal", "city": "London", "query": "Sahara camel trekking across sand dunes at sunset", "categories": ["activities"], "expected_terms": []},
+    {"kind": "negative", "split": "cal", "city": "Singapore", "query": "downhill ice climbing and frozen waterfall dog sledding", "categories": ["activities"], "expected_terms": []},
+    {"kind": "negative", "split": "cal", "city": "Dubai", "query": "cloud forest zip-lining and Andean llama sanctuaries", "categories": ["activities"], "expected_terms": []},
+    {"kind": "negative", "split": "cal", "city": "Amsterdam", "query": "whitewater canyon rafting down Grand Canyon rapids", "categories": ["activities"], "expected_terms": []},
+    {"kind": "negative", "split": "cal", "city": "Vienna", "query": "surfing Pacific barrels and tropical hibiscus luaus", "categories": ["activities"], "expected_terms": []},
+    {"kind": "negative", "split": "cal", "city": "Hanoi", "query": "Antarctic icebreaker cruises to emperor penguin rookeries", "categories": ["sights"], "expected_terms": []},
+    {"kind": "negative", "split": "cal", "city": "Seoul", "query": "PyTorch CUDA kernel profiling and GPU tensor core benchmarks", "categories": ["overview"], "expected_terms": []},
+    {"kind": "negative", "split": "cal", "city": "Rome", "query": "PostgreSQL B-tree vacuum tuning and WAL replication lag", "categories": ["overview"], "expected_terms": []},
+    {"kind": "negative", "split": "test", "city": "Barcelona", "query": "heli-skiing back-country bowls in the Yukon wilderness", "categories": ["activities"], "expected_terms": []},
+    {"kind": "negative", "split": "test", "city": "Kyoto", "query": "Amazon rainforest piranha fishing and canopy treehouse lodges", "categories": ["activities"], "expected_terms": []},
+    {"kind": "negative", "split": "test", "city": "Lisbon", "query": "high-altitude Himalayan mountaineering base camp permits", "categories": ["activities"], "expected_terms": []},
+    {"kind": "negative", "split": "test", "city": "Istanbul", "query": "Norwegian fjord glacier kayaking under midnight sun", "categories": ["activities"], "expected_terms": []},
+    {"kind": "negative", "split": "test", "city": "Berlin", "query": "Great Barrier Reef liveaboard snorkeling and coral cays", "categories": ["activities"], "expected_terms": []},
+    {"kind": "negative", "split": "test", "city": "Sydney", "query": "dog-sledding across frozen Lapland lakes for aurora views", "categories": ["activities"], "expected_terms": []},
+    {"kind": "negative", "split": "test", "city": "Marrakech", "query": "iceberg watching in Newfoundland and polar kayaking", "categories": ["sights"], "expected_terms": []},
+    {"kind": "negative", "split": "test", "city": "New York City", "query": "outback red desert ulcer rock sunrise camel tours", "categories": ["activities"], "expected_terms": []},
+    {"kind": "negative", "split": "test", "city": "San Francisco", "query": "Mongolian steppe yurt horse nomads and Gobi fossil digs", "categories": ["activities"], "expected_terms": []},
+    {"kind": "negative", "split": "test", "city": "Bali", "query": "Siberian permafrost mammoth museums and Arctic icebreakers", "categories": ["sights"], "expected_terms": []},
+    {"kind": "negative", "split": "test", "city": "Mexico City", "query": "Patagonian granite towers icefield glacier trekking", "categories": ["activities"], "expected_terms": []},
+    {"kind": "negative", "split": "test", "city": "Cape Town", "query": "geothermal geyser hot springs inside Arctic volcanic craters", "categories": ["sights"], "expected_terms": []},
+    {"kind": "negative", "split": "test", "city": "Reykjavik", "query": "mangrove swamps, Bengal tigers, and humid delta houseboats", "categories": ["activities"], "expected_terms": []},
+    {"kind": "negative", "split": "test", "city": "Chiang Mai", "query": "Kubernetes etcd quorum recovery and Helm chart ingress TLS", "categories": ["overview"], "expected_terms": []},
+    {"kind": "negative", "split": "test", "city": "Rio de Janeiro", "query": "reactant stoichiometry and organic chemistry NMR spectroscopy", "categories": ["overview"], "expected_terms": []},
 ]
 
 DEFAULT_GROUNDING_EVAL_QUERIES = [
-    {"destination": "Paris", "query": "Plan a 4 day Paris trip in July focused on museums, cafes, and landmarks."},
-    {"destination": "Tokyo", "query": "Plan a 5 day Tokyo trip in April focused on temples, markets, and food."},
-    {"destination": "Rome", "query": "Plan a 3 day Rome trip in September focused on history and Italian food."},
+    {"destination": "Kathmandu", "query": "Plan a 3 day Kathmandu trip focused on temples, heritage squares, and local food."},
+    {"destination": "Marrakech", "query": "Plan a 3 day Marrakech trip focused on the medina, gardens, and Moroccan food."},
+    {"destination": "Hanoi", "query": "Plan a 3 day Hanoi trip focused on the Old Quarter, lakes, and street food."},
 ]
 
 
@@ -192,18 +216,21 @@ def evaluate_retrieval_hit_at_k(
         details.append(
             {
                 "kind": kind,
+                "split": item.get("split", "all"),
                 "city": item.get("city"),
                 "query": item["query"],
                 "in_kb": out["in_kb"],
                 "reranked": out["reranked"],
                 "confidence": round(confidence, 4),
+                "confidence_metric": out.get("confidence_metric", "cross_encoder" if out["reranked"] else "dense_cosine"),
                 "hit": matched,
                 "first_match_rank": first_match_rank,
                 "returned": len(results),
             }
         )
 
-    threshold = settings.RAG_MIN_CONFIDENCE
+    uses_reranker = any(d.get("reranked") for d in details)
+    threshold = settings.RAG_MIN_CONFIDENCE if uses_reranker else settings.RAG_MIN_DENSE_CONFIDENCE
     in_kb_above_thresh = (
         sum(1 for s in in_kb_scores if s >= threshold) if in_kb_scores else 0
     )
@@ -229,7 +256,8 @@ def evaluate_retrieval_hit_at_k(
             else 0.0
         ),
         "negative_n": negative_total,
-        "rag_min_confidence": threshold,
+        "confidence_metric": "cross_encoder" if uses_reranker else "dense_cosine",
+        "confidence_threshold": threshold,
         "in_kb_kept_rate": (
             round(in_kb_above_thresh / in_kb_total, 4) if in_kb_total else 0.0
         ),
@@ -247,11 +275,11 @@ def evaluate_retrieval_hit_at_k(
 def compute_geocode_grounding(
     itinerary: str,
     destination: str,
-    max_distance_km: float = 150.0,
+    max_distance_km: float = 35.0,
 ) -> dict:
     """
-    Cheap hallucination proxy: fraction of extracted itinerary stops that
-    successfully geocode inside `destination`.
+    Proxy check: fraction of extracted itinerary stops that geocode within
+    `max_distance_km` of `destination`'s center.
     """
 
     stops = extract_stops(itinerary, user_query=destination)
@@ -260,16 +288,21 @@ def compute_geocode_grounding(
             "destination": destination,
             "total_stops": 0,
             "grounded_stops": 0,
+            "out_of_radius_stops": 0,
             "grounding_rate": 0.0,
+            "median_distance_km": None,
+            "max_distance_km_observed": None,
             "details": [],
         }
 
     dest_coords = geocode_place(destination)
     grounded = 0
+    out_of_radius = 0
+    distances: list[float] = []
     details: list[dict] = []
 
     for stop in stops:
-        coords = geocode_place(stop["name"], destination=destination)
+        coords = geocode_place(stop["name"], destination=stop.get("city") or destination)
         in_bounds = False
         distance_km: Optional[float] = None
 
@@ -284,7 +317,10 @@ def compute_geocode_grounding(
                     ),
                     2,
                 )
+                distances.append(distance_km)
                 in_bounds = distance_km <= max_distance_km
+                if not in_bounds:
+                    out_of_radius += 1
             else:
                 in_bounds = True
 
@@ -307,14 +343,17 @@ def compute_geocode_grounding(
         "destination": destination,
         "total_stops": total,
         "grounded_stops": grounded,
+        "out_of_radius_stops": out_of_radius,
         "grounding_rate": round(grounded / total, 4),
+        "median_distance_km": round(statistics.median(distances), 2) if distances else None,
+        "max_distance_km_observed": round(max(distances), 2) if distances else None,
         "details": details,
     }
 
 
 def compare_rag_vs_no_rag(
     queries: Optional[list[dict]] = None,
-    max_distance_km: float = 150.0,
+    max_distance_km: float = 35.0,
     pause_seconds: float = 12.0,
 ) -> dict:
     """Run the travel graph with RAG on vs. off and compare geocode grounding and latency."""
@@ -411,11 +450,16 @@ def _current_rss_mb() -> float:
 def benchmark_confidence_sweep(
     details: list[dict],
     thresholds: tuple[float, ...] = (-12.0, -10.5, -9.5, -8.0, -5.0, 0.0),
+    split: Optional[str] = None,
 ) -> list[dict]:
-    """Sweep RAG_MIN_CONFIDENCE values across scored in-KB and negative queries."""
+    """Sweep confidence threshold values across scored in-KB and negative queries."""
 
     in_kb_scores = [d["confidence"] for d in details if d.get("kind") == "in_kb"]
-    neg_scores = [d["confidence"] for d in details if d.get("kind") == "negative"]
+    neg_scores = [
+        d["confidence"]
+        for d in details
+        if d.get("kind") == "negative" and (split is None or d.get("split") == split)
+    ]
 
     rows: list[dict] = []
     for thresh in thresholds:
@@ -462,6 +506,8 @@ def benchmark_retrieval_ablation(
     original_rerank = settings.RAG_ENABLE_RERANKER
     results: dict[str, Any] = {}
     sweep: list[dict] = []
+    dense_sweep_cal: list[dict] = []
+    dense_sweep_test: list[dict] = []
 
     try:
         for label, bm25_w, dense_w, use_rerank in modes:
@@ -477,12 +523,26 @@ def benchmark_retrieval_ablation(
             )
             summary = {key: val for key, val in out.items() if key != "details"}
             results[label] = summary
+            if label == "hybrid_rrf":
+                dense_thresholds = (0.45, 0.50, 0.54, 0.56, 0.58, 0.60, 0.62, 0.65)
+                dense_sweep_cal = benchmark_confidence_sweep(
+                    out["details"], thresholds=dense_thresholds, split="cal"
+                )
+                dense_sweep_test = benchmark_confidence_sweep(
+                    out["details"], thresholds=dense_thresholds, split="test"
+                )
             if use_rerank:
                 sweep = benchmark_confidence_sweep(out["details"])
     finally:
         settings.RAG_ENABLE_RERANKER = original_rerank
 
-    return {"k": k, "modes": results, "confidence_sweep": sweep}
+    return {
+        "k": k,
+        "modes": results,
+        "dense_confidence_sweep_cal": dense_sweep_cal,
+        "dense_confidence_sweep_test": dense_sweep_test,
+        "rerank_confidence_sweep": sweep,
+    }
 
 
 def benchmark_linucb_bandit(rounds: int = 200, seed: int = 42) -> dict:

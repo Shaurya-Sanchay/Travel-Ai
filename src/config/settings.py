@@ -101,8 +101,11 @@ NOMINATIM_URL = os.getenv(
     "https://nominatim.openstreetmap.org/search",
 )
 PHOTON_URL = os.getenv("PHOTON_URL", "https://photon.komoot.io/api/")
-GEOCODE_RATE_LIMIT_REQUESTS = int(os.getenv("GEOCODE_RATE_LIMIT_REQUESTS", "20"))
+GEOCODE_RATE_LIMIT_REQUESTS = int(os.getenv("GEOCODE_RATE_LIMIT_REQUESTS", "30"))
 GEOCODE_RATE_LIMIT_WINDOW_SECONDS = int(os.getenv("GEOCODE_RATE_LIMIT_WINDOW_SECONDS", "60"))
+MAP_LAZY_GEOCODE = os.getenv("MAP_LAZY_GEOCODE", "true").lower() not in ("false", "0", "no")
+FEEDBACK_RATE_LIMIT_REQUESTS = int(os.getenv("FEEDBACK_RATE_LIMIT_REQUESTS", "20"))
+FEEDBACK_RATE_LIMIT_WINDOW_SECONDS = int(os.getenv("FEEDBACK_RATE_LIMIT_WINDOW_SECONDS", "60"))
 
 
 # =========================
@@ -118,6 +121,7 @@ RAG_RERANK_CANDIDATES = int(os.getenv("RAG_RERANK_CANDIDATES", "15"))
 RAG_MIN_CONFIDENCE = float(
     os.getenv("RAG_MIN_CONFIDENCE", os.getenv("RAG_CONFIDENCE_THRESHOLD", "-9.5"))
 )
+RAG_MIN_DENSE_CONFIDENCE = float(os.getenv("RAG_MIN_DENSE_CONFIDENCE", "0.62"))
 RAG_CONFIDENCE_THRESHOLD = RAG_MIN_CONFIDENCE
 RAG_ENABLE_RERANKER = (
     os.getenv("RAG_ENABLE_RERANKER", "true").lower() not in ("false", "0", "no")

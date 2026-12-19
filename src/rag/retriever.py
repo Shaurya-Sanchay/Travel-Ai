@@ -345,11 +345,23 @@ class KnowledgeBaseIndex:
             hits, reranked = _rerank_hits(query, hits, self.rerank_model)
 
         top_hits = hits[:top_k]
-        confidence = float(top_hits[0]["score"]) if top_hits else 0.0
+        max_dense_score = (
+            max(float(h.get("dense_score", 0.0)) for h in top_hits)
+            if top_hits
+            else 0.0
+        )
+        if reranked:
+            confidence = float(top_hits[0]["score"]) if top_hits else 0.0
+            confidence_metric = "cross_encoder"
+        else:
+            confidence = max_dense_score
+            confidence_metric = "dense_cosine"
 
         return {
             "results": top_hits,
             "confidence": confidence,
+            "dense_confidence": max_dense_score,
+            "confidence_metric": confidence_metric,
             "in_kb": True,
             "reranked": reranked,
         }
@@ -498,10 +510,17 @@ def retrieve_destination_guide(
         confidence = search_out["confidence"]
         reranked = search_out["reranked"]
 
+        threshold = (
+            settings.RAG_MIN_CONFIDENCE
+            if reranked
+            else settings.RAG_MIN_DENSE_CONFIDENCE
+        )
+        has_dense_signal = any(float(h.get("dense_score", 0.0)) > 0.0 for h in hits)
+        check_confidence = reranked or has_dense_signal
         low_confidence = (
             not hits
             or not search_out["in_kb"]
-            or (reranked and confidence < settings.RAG_MIN_CONFIDENCE)
+            or (check_confidence and confidence < threshold)
         )
     else:
         low_confidence = True

@@ -1155,6 +1155,10 @@ svg { width: 1em; height: 1em; display: block; }
   font-size: 12px;
   color: var(--text-muted);
 }
+.map-count.is-loading {
+  color: var(--accent-text);
+  font-weight: 500;
+}
 
 .map-canvas {
   width: 100%;

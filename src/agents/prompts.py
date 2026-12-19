@@ -96,6 +96,36 @@ Important:
 """
 
 
+FOLLOWUP_SYSTEM_PROMPT = (
+    "You are a concise, helpful AI travel assistant answering a follow-up question "
+    "about a trip that was already planned."
+)
+
+FOLLOWUP_QA_PROMPT = """
+Answer the traveler's follow-up question directly and concisely using the saved trip details below.
+
+Original / Prior Context:
+Itinerary:
+{itinerary}
+
+Flights:
+{flight_results}
+
+Hotels:
+{hotel_results}
+
+Weather:
+{weather_results}
+
+Destination Guide Sources:
+{guide_context}
+
+Follow-up Question:
+{user_query}
+
+Keep the answer focused on the question (preserve inline citations like [1] if used, and list any cited sources briefly at the end).
+"""
+
 HOTEL_SEARCH_QUERY = "Best hotels for {user_query}"
 
 

@@ -84,12 +84,16 @@ def _ensure_optional_stubs() -> None:
                 self.state_cls = state_cls
                 self.nodes = {}
                 self.edges = []
+                self.conditional_edges = []
 
             def add_node(self, name, fn):
                 self.nodes[name] = fn
 
             def add_edge(self, src, dst):
                 self.edges.append((src, dst))
+
+            def add_conditional_edges(self, src, path, mapping):
+                self.conditional_edges.append((src, path, mapping))
 
         lg_pg.PostgresSaver = _FakePostgresSaver
         lg_graph.START = "__start__"
@@ -248,13 +252,16 @@ def test_map_stops_node_populates_map_points_and_bumps_llm_calls():
         "llm_calls": 3,
     }
 
-    with patch("src.geo.stops._extract_destination", return_value="Paris"), patch(
-        "src.geo.stops.extract_stops", return_value=fake_stops
-    ), patch("src.geo.stops.geocode_place", side_effect=fake_geocode):
+    with patch("src.geo.stops.settings.MAP_LAZY_GEOCODE", False), patch(
+        "src.geo.stops._extract_destination", return_value="Paris"
+    ), patch("src.geo.stops.extract_stops", return_value=fake_stops), patch(
+        "src.geo.stops.geocode_place", side_effect=fake_geocode
+    ):
         update = map_stops_node(state)
 
     assert update["llm_calls"] == 4
     assert "messages" not in update
+    assert update["pending_stops"] == []
     assert update["map_points"] == [
         {
             "day": 1,
@@ -268,10 +275,43 @@ def test_map_stops_node_populates_map_points_and_bumps_llm_calls():
     ]
 
 
+def test_map_stops_node_lazy_mode_defers_uncached_stops():
+    fake_stops = [
+        {"day": 1, "name": "Louvre Museum", "category": "sight"},
+        {"day": 2, "name": "Eiffel Tower", "category": "sight"},
+    ]
+    cached_louvre = {
+        "lat": 48.8606,
+        "lng": 2.3376,
+        "display_name": "Louvre Museum, Paris",
+        "provider": "nominatim",
+    }
+
+    def fake_cache_lookup(name, destination=None):
+        return cached_louvre if name == "Louvre Museum" else None
+
+    state = {"user_query": "2 days in Paris", "itinerary": "Day 1: Louvre", "llm_calls": 1}
+    with patch("src.geo.stops.settings.MAP_LAZY_GEOCODE", True), patch(
+        "src.geo.stops._extract_destination", return_value="Paris"
+    ), patch("src.geo.stops.extract_stops", return_value=fake_stops), patch(
+        "src.geo.stops.get_cached_place", side_effect=fake_cache_lookup
+    ), patch("src.geo.stops.geocode_place") as mock_http_geo:
+        update = map_stops_node(state)
+
+    mock_http_geo.assert_not_called()
+    assert len(update["map_points"]) == 1
+    assert update["map_points"][0]["name"] == "Louvre Museum"
+    assert update["pending_stops"] == [
+        {"day": 2, "name": "Eiffel Tower", "category": "sight", "destination": "Paris"}
+    ]
+
+
 def test_geocode_stops_skips_unmatched():
     stops = [{"day": 1, "name": "Nowhere", "category": "other"}]
     with patch("src.geo.stops.geocode_place", return_value=None):
-        assert geocode_stops(stops, destination="Paris") == []
+        points, pending = geocode_stops(stops, destination="Paris", cache_only=False)
+    assert points == []
+    assert pending == []
 
 
 def test_extract_stops_falls_back_to_plain_json_on_groq_validation_error():

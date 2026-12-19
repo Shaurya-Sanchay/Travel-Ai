@@ -245,8 +245,10 @@ async def travel_planner(request: Request, request_data: TravelRequest):
                 "guide_citations": result.get("guide_citations", []),
                 "itinerary": result["itinerary"],
                 "map_points": result.get("map_points", []),
+                "pending_stops": result.get("pending_stops", []),
                 "timings_ms": result.get("timings_ms", {}),
                 "rl": result.get("rl"),
+                "is_followup": result.get("is_followup", False),
                 "llm_calls": result["llm_calls"],
             }
         )
@@ -276,28 +278,40 @@ async def travel_planner(request: Request, request_data: TravelRequest):
 
 
 
-_geocode_lock = threading.Lock()
+_rate_lock = threading.Lock()
 _geocode_requests: dict[str, deque[float]] = defaultdict(deque)
+_feedback_requests: dict[str, deque[float]] = defaultdict(deque)
 
 
-def _check_geocode_rate_limit(key: str) -> int | None:
+def _check_rate_limit(
+    buckets: dict[str, deque[float]],
+    key: str,
+    limit: int,
+    window: int,
+) -> int | None:
     """Sliding-window rate limit per session/IP; returns retry-after seconds or None."""
 
     now = time.monotonic()
-    limit = settings.GEOCODE_RATE_LIMIT_REQUESTS
-    window = settings.GEOCODE_RATE_LIMIT_WINDOW_SECONDS
 
-    with _geocode_lock:
-        bucket = _geocode_requests[key]
+    with _rate_lock:
+        bucket = buckets[key]
         while bucket and now - bucket[0] >= window:
             bucket.popleft()
 
         if len(bucket) >= limit:
-            retry_after = max(1, int(window - (now - bucket[0])) + 1)
-            return retry_after
+            return max(1, int(window - (now - bucket[0])) + 1)
 
         bucket.append(now)
         return None
+
+
+def _check_geocode_rate_limit(key: str) -> int | None:
+    return _check_rate_limit(
+        _geocode_requests,
+        key,
+        settings.GEOCODE_RATE_LIMIT_REQUESTS,
+        settings.GEOCODE_RATE_LIMIT_WINDOW_SECONDS,
+    )
 
 
 def _client_rate_key(request: Request) -> str:
@@ -358,6 +372,23 @@ async def geocode_endpoint(request: Request, q: str = "", destination: str | Non
 @app.post("/api/feedback")
 async def submit_feedback(request: Request, body: FeedbackRequest):
     """Record explicit 👍 (+1) or 👎 (-1) feedback into the LinUCB retrieval bandit."""
+
+    rate_key = _client_rate_key(request)
+    retry_after = _check_rate_limit(
+        _feedback_requests,
+        rate_key,
+        settings.FEEDBACK_RATE_LIMIT_REQUESTS,
+        settings.FEEDBACK_RATE_LIMIT_WINDOW_SECONDS,
+    )
+    if retry_after is not None:
+        return JSONResponse(
+            status_code=429,
+            headers={"Retry-After": str(retry_after)},
+            content={
+                "success": False,
+                "error": "Feedback rate limit exceeded. Please wait before retrying.",
+            },
+        )
 
     credentials = get_credentials_for(_session_id(request))
     with use_credentials(credentials):

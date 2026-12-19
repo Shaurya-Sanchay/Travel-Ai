@@ -7,6 +7,7 @@ from typing import Optional
 
 import requests
 
+from src.clients import cache
 from src.clients.cache import cached
 from src.config.settings import (
     CACHE_TTL_GEOCODE,
@@ -146,6 +147,18 @@ def _build_query(name: str, destination: Optional[str]) -> str:
         return clean_name
 
     return f"{clean_name}, {clean_dest}"
+
+
+def get_cached_place(name: str, destination: Optional[str] = None) -> Optional[dict]:
+    """Read a cached geocode entry without triggering an outbound HTTP call."""
+
+    if not name or not name.strip():
+        return None
+
+    query = _build_query(name, destination)
+    key = cache.build_key("geo:place", (query,), {})
+    hit, value = cache._read(key)
+    return value if hit and isinstance(value, dict) else None
 
 
 def geocode_place(name: str, destination: Optional[str] = None) -> Optional[dict]:

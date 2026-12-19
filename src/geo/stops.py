@@ -12,7 +12,8 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
 from src.clients.llm import get_llm
-from src.geo.geocode import geocode_place
+from src.config import settings
+from src.geo.geocode import geocode_place, get_cached_place
 from src.utils.async_utils import bump_llm_calls, truncate
 
 if TYPE_CHECKING:
@@ -153,15 +154,32 @@ def extract_stops(itinerary: str, user_query: str = "") -> list[dict]:
 def geocode_stops(
     stops: list[dict],
     destination: Optional[str] = None,
-) -> list[dict]:
-    """Geocode extracted stops and return map-ready points with lat/lng."""
+    cache_only: bool = False,
+) -> tuple[list[dict], list[dict]]:
+    """
+    Resolve stops to map points (`lat`/`lng`) and any remaining `pending_stops`.
+
+    When `cache_only=True`, only Redis cache hits are attached immediately and
+    cache misses are returned in `pending_stops` for lazy browser geocoding.
+    """
 
     map_points: list[dict] = []
+    pending_stops: list[dict] = []
+    lookup = get_cached_place if cache_only else geocode_place
 
     for stop in stops:
         bias_city = stop.get("city") or destination
-        coords = geocode_place(stop["name"], destination=bias_city)
+        coords = lookup(stop["name"], destination=bias_city)
         if coords is None:
+            if cache_only:
+                pending = {
+                    "day": stop["day"],
+                    "name": stop["name"],
+                    "category": stop["category"],
+                }
+                if bias_city:
+                    pending["destination"] = bias_city
+                pending_stops.append(pending)
             continue
 
         map_points.append(
@@ -176,7 +194,7 @@ def geocode_stops(
             }
         )
 
-    return map_points
+    return map_points, pending_stops
 
 
 def _extract_destination(user_query: str) -> Optional[str]:
@@ -195,6 +213,7 @@ def map_stops_node(state: TravelState) -> dict:
     if not itinerary or not itinerary.strip():
         return {
             "map_points": [],
+            "pending_stops": [],
             "extracted_stops_count": 0,
             "timings_ms": {"map_ms": int((time.perf_counter() - started) * 1000)},
         }
@@ -206,16 +225,23 @@ def map_stops_node(state: TravelState) -> dict:
         logger.warning("Destination extraction failed during stop mapping: %s", error)
 
     stops_count = 0
+    pending_stops: list[dict] = []
     try:
         stops = extract_stops(itinerary, user_query=user_query)
         stops_count = len(stops)
-        map_points = geocode_stops(stops, destination=destination)
+        map_points, pending_stops = geocode_stops(
+            stops,
+            destination=destination,
+            cache_only=settings.MAP_LAZY_GEOCODE,
+        )
     except Exception as error:
         logger.warning("Stop extraction/geocoding failed: %s", error)
         map_points = []
+        pending_stops = []
 
     return {
         "map_points": map_points,
+        "pending_stops": pending_stops,
         "extracted_stops_count": stops_count,
         "timings_ms": {"map_ms": int((time.perf_counter() - started) * 1000)},
         "llm_calls": bump_llm_calls(state),

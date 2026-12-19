@@ -9,12 +9,17 @@ from src.utils.async_utils import bump_llm_calls, truncate
 
 
 def itinerary_agent(state: TravelState):
+    guide_context = truncate(state.get("guide_context") or "None available.", 2600)
+    if state.get("is_followup") and state.get("itinerary"):
+        prior = truncate(state["itinerary"], 2200)
+        guide_context = f"{guide_context}\n\nExisting Itinerary (revise per User Query):\n{prior}"
+
     prompt = ITINERARY_AGENT_PROMPT.format(
         user_query=state["user_query"],
         flight_results=truncate(state.get("flight_results", ""), 1800),
         hotel_results=truncate(state.get("hotel_results", ""), 2200),
         weather_results=truncate(state.get("weather_results", ""), 1000),
-        guide_context=truncate(state.get("guide_context") or "None available.", 2600),
+        guide_context=guide_context,
     )
 
     response = get_llm().invoke([

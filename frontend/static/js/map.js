@@ -60,21 +60,30 @@
     return box;
   }
 
-  function renderMap(container, rawPoints) {
+  function renderEmptyState(container, title, body) {
     container.innerHTML = "";
+    var empty = el("div", "map-empty");
+    empty.appendChild(el("strong", null, title));
+    empty.appendChild(el("p", null, body));
+    container.appendChild(empty);
+  }
+
+  function renderMap(container, rawPoints, opts) {
+    container.innerHTML = "";
+    opts = opts || {};
 
     var points = validPoints(rawPoints);
-    if (!points.length) {
-      var empty = el("div", "map-empty");
-      empty.appendChild(el("strong", null, "No map stops available"));
-      empty.appendChild(
-        el(
-          "p",
-          null,
-          "No geocodable stops were returned for this itinerary. Try asking for specific landmarks, neighborhoods, or hotels."
-        )
+    var pendingStops = Array.isArray(opts.pendingStops) ? opts.pendingStops.slice() : [];
+    var geocodeFn = typeof opts.geocodeFn === "function" ? opts.geocodeFn : null;
+    var onResolved = typeof opts.onResolved === "function" ? opts.onResolved : null;
+    var canLazyGeocode = Boolean(geocodeFn && pendingStops.length);
+
+    if (!points.length && !canLazyGeocode) {
+      renderEmptyState(
+        container,
+        "No map stops available",
+        "No geocodable stops were returned for this itinerary. Try asking for specific landmarks, neighborhoods, or hotels."
       );
-      container.appendChild(empty);
       return {
         invalidateSize: function () {},
         destroy: function () {}
@@ -82,10 +91,7 @@
     }
 
     if (typeof window.L === "undefined") {
-      var missing = el("div", "map-empty");
-      missing.appendChild(el("strong", null, "Map library unavailable"));
-      missing.appendChild(el("p", null, "Leaflet failed to load from CDN."));
-      container.appendChild(missing);
+      renderEmptyState(container, "Map library unavailable", "Leaflet failed to load from CDN.");
       return {
         invalidateSize: function () {},
         destroy: function () {}
@@ -93,21 +99,18 @@
     }
 
     var L = window.L;
-
-    /* Collect distinct days for the day filter bar */
-    var days = [];
-    points.forEach(function (pt) {
-      var d = Number(pt.day) || 1;
-      if (days.indexOf(d) === -1) days.push(d);
-    });
-    days.sort(function (a, b) { return a - b; });
+    var destroyed = false;
+    var entries = [];
+    var routesByDay = {};
+    var pillButtons = [];
+    var activeDay = null;
+    var seenDays = [];
 
     var toolbar = el("div", "map-toolbar");
     var dayPills = el("div", "map-day-pills");
+    var countLabel = el("span", "map-count", "");
     toolbar.appendChild(dayPills);
-    toolbar.appendChild(
-      el("span", "map-count", points.length + (points.length === 1 ? " stop" : " stops"))
-    );
+    toolbar.appendChild(countLabel);
     container.appendChild(toolbar);
 
     var canvas = el("div", "map-canvas");
@@ -121,55 +124,21 @@
       maxZoom: 19,
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors'
     }).addTo(map);
+    if (!points.length) {
+      map.setView([20, 0], 2);
+    }
 
-    var entries = points.map(function (pt, idx) {
-      var color = colorForDay(pt.day);
-      var icon = L.divIcon({
-        className: "map-pin-wrap",
-        html: '<span class="map-pin" style="background:' + color + '">' + (idx + 1) + "</span>",
-        iconSize: [28, 28],
-        iconAnchor: [14, 14],
-        popupAnchor: [0, -14]
-      });
-
-      var marker = L.marker([pt.lat, pt.lng], { icon: icon });
-      marker.bindPopup(buildPopupNode(pt));
-      marker.addTo(map);
-
-      var chip = el("button", "map-stop-chip");
-      chip.type = "button";
-      var dot = el("span", "map-stop-dot");
-      dot.style.background = color;
-      chip.appendChild(dot);
-      chip.appendChild(el("span", "map-stop-day", "D" + (pt.day || 1)));
-      chip.appendChild(el("span", "map-stop-name", pt.name));
-      chip.addEventListener("click", function () {
-        if (!map.hasLayer(marker)) {
-          selectDay(null);
-        }
-        map.setView([pt.lat, pt.lng], Math.max(map.getZoom(), 14), { animate: true });
-        marker.openPopup();
-      });
-      stopList.appendChild(chip);
-
-      return { point: pt, marker: marker, chip: chip, day: Number(pt.day) || 1 };
-    });
-
-    /* Draw subtle route polylines connecting stops within each day */
-    var routesByDay = {};
-    days.forEach(function (d) {
-      var dayCoords = entries
-        .filter(function (e) { return e.day === d; })
-        .map(function (e) { return [e.point.lat, e.point.lng]; });
-      if (dayCoords.length >= 2) {
-        routesByDay[d] = L.polyline(dayCoords, {
-          color: colorForDay(d),
-          weight: 2.5,
-          opacity: 0.72,
-          dashArray: "5, 6"
-        }).addTo(map);
+    function updateCountText(donePending, totalPending) {
+      var n = entries.length;
+      var base = n + (n === 1 ? " stop" : " stops");
+      if (totalPending > 0 && donePending < totalPending) {
+        countLabel.textContent = base + " · plotting " + donePending + "/" + totalPending + "…";
+        countLabel.classList.add("is-loading");
+      } else {
+        countLabel.textContent = base;
+        countLabel.classList.remove("is-loading");
       }
-    });
+    }
 
     function fitEntries(visible) {
       if (!visible.length) return;
@@ -184,8 +153,54 @@
       map.fitBounds(bounds, { padding: [36, 36], maxZoom: 15 });
     }
 
-    var pillButtons = [];
+    function rebuildDayPills() {
+      dayPills.innerHTML = "";
+      pillButtons = [];
+      if (!seenDays.length) return;
+
+      if (seenDays.length > 1) {
+        var allBtn = el("button", "map-day-pill" + (activeDay === null ? " is-active" : ""), "All days");
+        allBtn.type = "button";
+        allBtn.addEventListener("click", function () { selectDay(null); });
+        dayPills.appendChild(allBtn);
+        pillButtons.push({ day: null, btn: allBtn });
+
+        seenDays.forEach(function (d) {
+          var btn = el("button", "map-day-pill" + (activeDay === d ? " is-active" : ""), "Day " + d);
+          btn.type = "button";
+          btn.addEventListener("click", function () { selectDay(d); });
+          dayPills.appendChild(btn);
+          pillButtons.push({ day: d, btn: btn });
+        });
+      } else {
+        dayPills.appendChild(el("span", "map-day-label", "Day " + seenDays[0] + " stops"));
+      }
+    }
+
+    function refreshDayPolyline(d) {
+      var dayCoords = entries
+        .filter(function (e) { return e.day === d; })
+        .map(function (e) { return [e.point.lat, e.point.lng]; });
+      if (routesByDay[d]) {
+        if (map.hasLayer(routesByDay[d])) map.removeLayer(routesByDay[d]);
+        delete routesByDay[d];
+      }
+      if (dayCoords.length >= 2) {
+        var line = L.polyline(dayCoords, {
+          color: colorForDay(d),
+          weight: 2.5,
+          opacity: 0.72,
+          dashArray: "5, 6"
+        });
+        if (activeDay === null || activeDay === d) {
+          line.addTo(map);
+        }
+        routesByDay[d] = line;
+      }
+    }
+
     function selectDay(targetDay) {
+      activeDay = targetDay;
       pillButtons.forEach(function (item) {
         item.btn.classList.toggle("is-active", item.day === targetDay);
       });
@@ -214,32 +229,113 @@
       fitEntries(visible);
     }
 
-    if (days.length > 1) {
-      var allBtn = el("button", "map-day-pill is-active", "All days");
-      allBtn.type = "button";
-      allBtn.addEventListener("click", function () { selectDay(null); });
-      dayPills.appendChild(allBtn);
-      pillButtons.push({ day: null, btn: allBtn });
+    function addPoint(pt, shouldFit) {
+      if (destroyed) return;
+      var dayNum = Number(pt.day) || 1;
+      var idx = entries.length;
+      var color = colorForDay(dayNum);
 
-      days.forEach(function (d) {
-        var btn = el("button", "map-day-pill", "Day " + d);
-        btn.type = "button";
-        btn.addEventListener("click", function () { selectDay(d); });
-        dayPills.appendChild(btn);
-        pillButtons.push({ day: d, btn: btn });
+      var icon = L.divIcon({
+        className: "map-pin-wrap",
+        html: '<span class="map-pin" style="background:' + color + '">' + (idx + 1) + "</span>",
+        iconSize: [28, 28],
+        iconAnchor: [14, 14],
+        popupAnchor: [0, -14]
       });
-    } else {
-      dayPills.appendChild(el("span", "map-day-label", "Day " + days[0] + " stops"));
+
+      var marker = L.marker([pt.lat, pt.lng], { icon: icon });
+      marker.bindPopup(buildPopupNode(pt));
+      if (activeDay === null || activeDay === dayNum) {
+        marker.addTo(map);
+      }
+
+      var chip = el("button", "map-stop-chip");
+      chip.type = "button";
+      var dot = el("span", "map-stop-dot");
+      dot.style.background = color;
+      chip.appendChild(dot);
+      chip.appendChild(el("span", "map-stop-day", "D" + dayNum));
+      chip.appendChild(el("span", "map-stop-name", pt.name));
+      chip.hidden = !(activeDay === null || activeDay === dayNum);
+      chip.addEventListener("click", function () {
+        if (!map.hasLayer(marker)) {
+          selectDay(null);
+        }
+        map.setView([pt.lat, pt.lng], Math.max(map.getZoom(), 14), { animate: true });
+        marker.openPopup();
+      });
+      stopList.appendChild(chip);
+
+      entries.push({ point: pt, marker: marker, chip: chip, day: dayNum });
+
+      if (seenDays.indexOf(dayNum) === -1) {
+        seenDays.push(dayNum);
+        seenDays.sort(function (a, b) { return a - b; });
+        rebuildDayPills();
+      }
+      refreshDayPolyline(dayNum);
+
+      if (shouldFit) {
+        fitEntries(entries.filter(function (e) { return map.hasLayer(e.marker); }));
+      }
     }
 
-    fitEntries(entries);
+    points.forEach(function (pt) {
+      addPoint(pt, false);
+    });
+    if (entries.length) {
+      fitEntries(entries);
+    }
+
+    var totalPending = canLazyGeocode ? pendingStops.length : 0;
+    updateCountText(0, totalPending);
+
+    if (canLazyGeocode) {
+      var donePending = 0;
+      var chain = Promise.resolve();
+      pendingStops.forEach(function (stop) {
+        chain = chain.then(function () {
+          if (destroyed) return;
+          return geocodeFn(stop)
+            .then(function (resolved) {
+              if (destroyed) return;
+              donePending += 1;
+              if (resolved && typeof resolved.lat === "number" && typeof resolved.lng === "number") {
+                addPoint(resolved, true);
+                if (onResolved) onResolved(resolved, stop);
+              }
+              updateCountText(donePending, totalPending);
+            })
+            .catch(function () {
+              if (destroyed) return;
+              donePending += 1;
+              updateCountText(donePending, totalPending);
+            });
+        });
+      });
+
+      chain.then(function () {
+        if (destroyed) return;
+        updateCountText(totalPending, totalPending);
+        if (!entries.length) {
+          map.remove();
+          renderEmptyState(
+            container,
+            "No map stops available",
+            "No geocodable stops were found for this itinerary. Try asking for specific landmarks, neighborhoods, or hotels."
+          );
+        }
+      });
+    }
 
     return {
       invalidateSize: function () {
+        if (destroyed) return;
         map.invalidateSize();
         fitEntries(entries.filter(function (e) { return map.hasLayer(e.marker); }));
       },
       destroy: function () {
+        destroyed = true;
         map.remove();
       }
     };

@@ -519,11 +519,13 @@
     head.appendChild(avatar);
 
     var mapPoints = Array.isArray(result.map_points) ? result.map_points : [];
+    var pendingStops = Array.isArray(result.pending_stops) ? result.pending_stops : [];
+    var totalStops = mapPoints.length + pendingStops.length;
     var citations = Array.isArray(result.guide_citations) ? result.guide_citations : [];
 
     var metaParts = [];
     if (result.__elapsedSec) metaParts.push("Ready in " + result.__elapsedSec + "s");
-    if (mapPoints.length) metaParts.push(mapPoints.length + " map stops");
+    if (totalStops) metaParts.push(totalStops + " map stops");
     if (citations.length) metaParts.push(citations.length + " sources");
     if (result.llm_calls) metaParts.push(result.llm_calls + " LLM calls");
 
@@ -546,8 +548,8 @@
     mapTab.setAttribute("role", "tab");
     mapTab.setAttribute("aria-selected", "false");
     mapTab.appendChild(el("span", null, "Map"));
-    if (mapPoints.length) {
-      mapTab.appendChild(el("span", "tab-count", String(mapPoints.length)));
+    if (totalStops) {
+      mapTab.appendChild(el("span", "tab-count", String(totalStops)));
     }
 
     var detailsTab = el("button", "card-tab");
@@ -615,7 +617,7 @@
 
     if (result.rl && result.rl.decision_id) {
       var rlBar = el("div", "card-rl");
-      var policyBtn = el("button", "rl-badge-btn", "RAG policy: " + result.rl.arm + " · View stats");
+      var policyBtn = el("button", "rl-badge-btn", "Bandit policy: " + result.rl.arm + " · View stats");
       policyBtn.type = "button";
       policyBtn.title = "Inspect LinUCB contextual bandit statistics";
       policyBtn.addEventListener("click", openRlModal);
@@ -640,7 +642,7 @@
           .then(function (r) { return r.json(); })
           .then(function (data) {
             if (data && data.success) {
-              toast("Thanks — feedback saved to RL policy");
+              toast("Thanks — feedback saved to contextual bandit");
             } else {
               toast((data && data.error) || "Could not save feedback");
             }
@@ -656,6 +658,27 @@
       rlActions.appendChild(downBtn);
       rlBar.appendChild(rlActions);
       card.appendChild(rlBar);
+    }
+
+    function geocodePendingStop(stop) {
+      var qs = "q=" + encodeURIComponent(stop.name || "");
+      if (stop.destination) {
+        qs += "&destination=" + encodeURIComponent(stop.destination);
+      }
+      return fetch("/api/geocode?" + qs)
+        .then(function (r) { return r.json(); })
+        .then(function (payload) {
+          if (!payload || !payload.success || !payload.result) return null;
+          return {
+            day: stop.day || 1,
+            name: stop.name,
+            category: stop.category || "other",
+            lat: payload.result.lat,
+            lng: payload.result.lng,
+            display_name: payload.result.display_name,
+            provider: payload.result.provider
+          };
+        });
     }
 
     var mapHandle = null;
@@ -678,7 +701,15 @@
 
       if (isMap) {
         if (!mapHandle && window.TravelMap) {
-          mapHandle = window.TravelMap.render(mapPane, mapPoints);
+          mapHandle = window.TravelMap.render(mapPane, mapPoints, {
+            pendingStops: pendingStops,
+            geocodeFn: geocodePendingStop,
+            onResolved: function (resolved, origStop) {
+              mapPoints.push(resolved);
+              var idx = pendingStops.indexOf(origStop);
+              if (idx !== -1) pendingStops.splice(idx, 1);
+            }
+          });
         }
         if (mapHandle && mapHandle.invalidateSize) {
           requestAnimationFrame(function () {

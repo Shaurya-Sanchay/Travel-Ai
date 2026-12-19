@@ -23,7 +23,9 @@ class TravelState(TypedDict):
     rl_features: list[float]
     itinerary: str
     map_points: list[dict]
+    pending_stops: list[dict]
     extracted_stops_count: int
+    is_followup: bool
     timings_ms: Annotated[dict[str, int], _merge_timings]
     llm_calls: int
     weather_results: str
@@ -48,7 +50,9 @@ def initial_state(user_query: str, use_rag: bool = True) -> TravelState:
         "rl_features": [],
         "itinerary": "",
         "map_points": [],
+        "pending_stops": [],
         "extracted_stops_count": 0,
+        "is_followup": False,
         "timings_ms": {},
         "llm_calls": 0,
     }

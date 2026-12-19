@@ -1,6 +1,7 @@
 """Wires the agents together into the LangGraph workflow."""
 
 from functools import lru_cache
+import re
 
 from langgraph.graph import END, START, StateGraph
 
@@ -14,6 +15,27 @@ from src.config.session import require, resolve_database_url
 from src.geo.stops import map_stops_node
 from src.graph.state import TravelState
 from src.rag.guide_node import destination_guide_node
+
+_ITINERARY_EDIT_RE = re.compile(
+    r"\b(change|edit|modify|update|adjust|cheaper|budget|add|remove|replace|swap|replan|"
+    r"extend|shorten|day\s*\d+|more|less|instead|include|skip|rearrange)\b",
+    re.IGNORECASE,
+)
+
+
+def is_itinerary_edit_query(query: str) -> bool:
+    """Return True when a follow-up asks to revise the itinerary/stops rather than Q&A."""
+
+    return bool(_ITINERARY_EDIT_RE.search(query or ""))
+
+
+def route_entry(state: TravelState) -> str:
+    """Route follow-ups directly to itinerary edit or final Q&A instead of re-running MCP tools."""
+
+    if state.get("is_followup") and state.get("itinerary"):
+        query = state.get("user_query", "")
+        return "followup_itinerary" if is_itinerary_edit_query(query) else "followup_qa"
+    return "full_pipeline"
 
 
 def build_graph() -> StateGraph:
@@ -29,7 +51,16 @@ def build_graph() -> StateGraph:
     graph.add_node("map_stops", map_stops_node)
     graph.add_node("final_agent", final_agent)
 
-    graph.add_edge(START, "flight_agent")
+    graph.add_conditional_edges(
+        START,
+        route_entry,
+        {
+            "full_pipeline": "flight_agent",
+            "followup_itinerary": "itinerary_agent",
+            "followup_qa": "final_agent",
+        },
+    )
+    graph.add_edge("flight_agent", "hotel_agent")
     graph.add_edge("flight_agent", "hotel_agent")
     graph.add_edge("hotel_agent", "weather_agent")
     graph.add_edge("weather_agent", "destination_guide")

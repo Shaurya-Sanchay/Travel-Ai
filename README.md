@@ -1,10 +1,13 @@
 <h1 align="center">TravelAI</h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/status-in%20progress-f59e0b.svg" alt="Status">
-  <a href="https://github.com/Shaurya-Sanchay/Travel-Ai/issues"><img src="https://img.shields.io/github/issues/Shaurya-Sanchay/Travel-Ai.svg" alt="GitHub Issues"></a>
-  <a href="https://github.com/Shaurya-Sanchay/Travel-Ai/pulls"><img src="https://img.shields.io/github/issues-pr/Shaurya-Sanchay/Travel-Ai.svg" alt="GitHub Pull Requests"></a>
+  <a href="https://travelai-api-41pj.onrender.com"><img src="https://img.shields.io/badge/demo-live%20on%20Render-0d9488.svg" alt="Live Demo"></a>
+  <a href="https://github.com/Shaurya-Sanchay/Travel-Ai/actions"><img src="https://github.com/Shaurya-Sanchay/Travel-Ai/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue.svg" alt="License"></a>
+</p>
+
+<p align="center">
+  <a href="https://travelai-api-41pj.onrender.com"><strong>Live Demo: travelai-api-41pj.onrender.com</strong></a>
 </p>
 
 ---
@@ -34,9 +37,9 @@ Planning a trip usually means juggling half a dozen browser tabs — one for fli
 | ✈️ **Flights** | Likely airports, airlines on the route, typical duration and fare range |
 | 🏨 **Hotels** | Accommodation options matched to your destination and budget |
 | 🌤️ **Weather** | Current conditions and the forecast, with travel advice |
-| 📚 **Destination Guide (RAG+)** | Cited local tips from Wikivoyage (hybrid BM25 + ONNX vectors + adaptive LinUCB policy, with Tavily fallback) |
+| 📚 **Destination Guide (RAG+)** | Cited local tips from Wikivoyage (hybrid BM25 + ONNX vectors + calibrated dense-cosine confidence, with Tavily fallback) |
 | 🗺️ **Itinerary** | A realistic day-by-day plan grounded in retrieved guide snippets |
-| 📍 **Interactive Map** | Extracted itinerary stops geocoded and plotted by day on an OpenStreetMap Leaflet view |
+| 📍 **Interactive Map** | Extracted itinerary stops plotted by day on Leaflet + OpenStreetMap (lazy browser geocoding via `/api/geocode`) |
 | 💰 **Budget** | An estimated breakdown of what the trip will cost |
 
 Plans are saved as you go, so you can reopen a trip later and ask follow-up
@@ -125,13 +128,15 @@ green *API connected* pill in the top bar, you're ready to go.
 
 ```mermaid
 flowchart LR
-    S([START]) --> F[flight_agent]
+    S([START]) -->|full_pipeline| F[flight_agent]
+    S -->|followup_itinerary| I[itinerary_agent]
+    S -->|followup_qa| A[final_agent]
     F --> H[hotel_agent]
     H --> W[weather_agent]
-    W --> G[destination_guide<br/>Hybrid BM25 + ONNX + Rerank / Tavily]
-    G --> I[itinerary_agent]
-    I --> M[map_stops<br/>Structured Stops + Nominatim/Photon]
-    M --> A[final_agent]
+    W --> G["destination_guide<br/>Hybrid BM25 + ONNX / Tavily Fallback"]
+    G --> I
+    I --> M["map_stops<br/>Structured Stops + Cache Check<br/>(Uncached stops lazy-geocoded in browser)"]
+    M --> A
     A --> E([END])
 ```
 
@@ -148,8 +153,7 @@ Anything conversational works:
 
 Not sure where to start? Click one of the suggestion cards on the home screen.
 
-A plan takes **30–90 seconds** to build, and you'll see each stage as it
-progresses.
+A first-turn plan typically takes **~40–110 seconds** (multi-city cold runs sit near the upper end), while follow-up messages on the same `thread_id` reuse saved flights, hotels, weather, and guide context from PostgreSQL.
 
 ### Using the trip builder
 
@@ -160,10 +164,11 @@ number of travellers and budget, pick the things you're interested in, then hit
 
 ### Reading your plan
 
-Each result card includes a **Plan / Map** toggle:
+Each result card includes a **Plan / Map / Details** toggle:
 
 - **Plan**: The complete Markdown travel plan with inline guide citations (`[1]`, `[2]`) and a **Sources** list
-- **Map**: An interactive Leaflet OpenStreetMap view plotting extracted itinerary stops by day, with day filter pills and clickable stop chips
+- **Map**: An interactive Leaflet OpenStreetMap view plotting extracted itinerary stops by day (uncached stops stream in progressively via `/api/geocode`), with day filter pills, per-day route lines, and clickable stop chips
+- **Details**: Retrieved guide source chips, per-node server timings (`timings_ms`), and raw flight/hotel/weather summaries
 
 ### Saving, exporting and revisiting
 
@@ -171,13 +176,13 @@ Each result card includes a **Plan / Map** toggle:
 - Click **New trip** to start fresh
 - Switch between **light and dark mode** with the sun/moon icon in the top bar
 
-### Adaptive RAG+ Policy (Lightweight RL)
+### Adaptive RAG+ Policy (LinUCB Contextual Bandit)
 
-`destination_guide` uses a pure-NumPy **LinUCB contextual bandit** ([src/rl/bandit.py](src/rl/bandit.py), zero extra LLM calls and negligible RAM) to select among 4 retrieval strategies (`hybrid_balanced`, `semantic_deep`, `keyword_focused`, `hybrid_plus_web`) based on query context. It updates online from an automatic geocode-grounding/latency reward plus optional **👍 / 👎** feedback in the UI (`POST /api/feedback`, stats at `GET /api/rl/stats`).
+`destination_guide` uses a pure-NumPy **LinUCB contextual bandit** ([src/rl/bandit.py](src/rl/bandit.py), zero extra LLM calls and negligible RAM) to select among 4 retrieval strategies (`hybrid_balanced`, `semantic_deep`, `keyword_focused`, `hybrid_plus_web`) per query. Because retrieval is a single-step decision without MDP state transitions, it is a contextual bandit rather than full reinforcement learning. Bandit weights (`rl_bandit_state`) and decisions (`rl_decisions`) persist in **PostgreSQL** when `DATABASE_URL` is configured (falling back to process memory without a DB), and `POST /api/feedback` is rate-limited (`20 req / 60s` per session/IP, one vote per decision).
 
 ### Evaluation
 
-Run retrieval Hit@K / MRR@K against the Wikivoyage KB, or compare geocode grounding rates (a hallucination proxy) with RAG on vs. off:
+Run retrieval Hit@K / MRR@K against the Wikivoyage KB, offline ablation + bandit simulation, or live RAG-on vs. RAG-off geocode grounding (`35 km` city-radius check):
 
 ```bash
 uv run python -m src.eval.evaluate --mode retrieval --k 5
@@ -185,63 +190,53 @@ uv run python -m src.eval.evaluate --mode benchmark --k 5
 uv run python -m src.eval.evaluate --mode grounding
 ```
 
-#### Retrieval Ablation Benchmark (`n = 45`, `4,235`-chunk Wikivoyage KB)
+#### Retrieval Ablation & Confidence Calibration (`n = 70`: `30` in-KB, `10` out-of-KB, `30` negatives across `4,235` chunks)
 
-| Mode | In-KB Hit@5 (`n=30`) | In-KB MRR@5 (`n=30`) | Mean / p95 Latency | Out-of-KB Fallback (`n=10`) | Negative Rejected (`n=5`) |
+| Mode | In-KB Hit@5 (`n=30`) | In-KB MRR@5 (`n=30`) | Mean / p95 Latency | In-KB Kept (`n=30`) | Neg Rejected (`15` cal / `15` test) |
 |---|---:|---:|---:|---:|---:|
-| `bm25_only` | `1.000` | `0.8944` | `5.65 ms` / `9.18 ms` | `1.000` | — |
-| `vector_only` (`bge-small-en-v1.5`) | `1.000` | `0.8444` | `27.37 ms` / `31.78 ms` | `1.000` | — |
-| **`hybrid_rrf`** *(default in Docker)* | **`1.000`** | **`0.9667`** | `14.99 ms` / `22.71 ms` | `1.000` | — *(RRF rank score)* |
-| `hybrid_plus_reranker` (`MiniLM-L-6-v2`) | `1.000` | `0.9278` | `591.19 ms` / `994.21 ms` | `1.000` | **`1.000`** (`30/30` kept at `-9.5`) |
+| `bm25_only` | `1.000` | `0.8944` | `5.77 ms` / `9.22 ms` | — | — |
+| `vector_only` (`bge-small-en-v1.5`) | `1.000` | `0.8444` | `25.39 ms` / `28.46 ms` | `1.000` | `0.9667` overall (`@0.62`) |
+| **`hybrid_rrf`** *(production default)* | **`1.000`** | **`0.9667`** | `15.11 ms` / `21.37 ms` | `0.9667` (`29/30`) | **`0.9333` cal / `1.000` test** (`@0.62`) |
+| `hybrid_plus_reranker` (`MiniLM-L-6-v2`) | `1.000` | `0.9278` | `659.29 ms` / `1,105.93 ms` | `1.000` | `1.000` (`30/30 @-9.5`) |
 
-> Peak RSS: `390.48 MB` without reranker (`RAG_ENABLE_RERANKER=false`) vs. `710.31 MB` with reranker loaded (`RAG_ENABLE_RERANKER=true`).
+What these numbers actually show:
+- **`Hit@5 = 1.000` does not separate the 4 modes**; **`MRR@5`** and **latency/RAM** do (`hybrid_rrf` achieves the highest MRR at `0.9667` in `15.11 ms`).
+- **Out-of-KB fallback (`10/10`) is true by construction**: missing city names return `in_kb=False` and route to Tavily.
+- **The cross-encoder reranker is off in production (`RAG_ENABLE_RERANKER=false`)**: it scored *lower* MRR (`0.9278` vs `0.9667`), added `~44x` latency, and raised offline process RSS from **`372.80 MB`** to **`694.91 MB`** (exceeding Render's 512 MB tier). Production uses calibrated cosine similarity (`RAG_MIN_DENSE_CONFIDENCE = 0.62`), rejecting `29/30` negatives while keeping `29/30` in-KB queries.
 
-#### Confidence Threshold Sweep (`RAG_MIN_CONFIDENCE`, Reranker ON)
-
-| Threshold | In-KB Kept (`n=30`) | Negative Rejected (`n=5`) |
-|---:|---:|---:|
-| `-12.0` | `1.000` | `0.000` |
-| **`-10.5` / `-9.5`** | **`1.000`** | **`1.000`** |
-| `-8.0` | `0.900` | `1.000` |
-| `-5.0` | `0.633` | `1.000` |
-| `0.0` | `0.167` | `1.000` |
-
-#### LinUCB Contextual Bandit Simulation (`200` rounds, `3` trip regimes)
+#### LinUCB Contextual Bandit (`200` rounds, *Simulated* synthetic rewards)
 
 | Policy | Mean Reward | Cumulative Regret | Optimal Arm Rate (last 50) |
 |---|---:|---:|---:|
 | Oracle (upper bound) | `0.9007` | `0.00` | `1.000` |
-| **LinUCB (`alpha=0.5`)** | **`0.8803`** | **`4.08`** | **`0.980`** |
+| **LinUCB (`alpha=0.5`, simulated)** | **`0.8803`** | **`4.08`** | **`0.980`** |
 | Random selection | `0.7084` | `38.46` | — |
 | Fixed `hybrid_balanced` | `0.6736` | `45.42` | — |
 
-#### Live End-to-End Scenarios Verified (`http://127.0.0.1:8000/api/travel`)
+> This comparison is **offline and simulated** across 3 synthetic reward regimes; on live well-known cities, the automatic grounding/citation reward saturates near `1.0`, so real-world differentiation depends on long-tail queries and user feedback.
 
-| Scenario | HTTP | Guide Sources | Map Points | `guide_ms` | `map_ms` | Total |
-|---|---:|---|---:|---:|---:|---:|
-| In-KB (`Paris`, 4 days) | `200` | `5` (`wikivoyage`) | `12` | `1,571 ms` | `25,703 ms` | `52.22 s` |
-| Out-of-KB (`Edinburgh`, 3 days) | `200` | `1` (`tavily` fallback) | `12` | `11,760 ms` | `9,954 ms` | `41.40 s` |
-| Follow-up (`Paris` same `thread_id`) | `200` | Resumed thread | `11` | `6,768 ms` | `33,392 ms` | `67.67 s` |
-| Multi-city (`Amsterdam, Berlin, Prague`) | `200` | `5` (`wikivoyage`) | `12` | `12,482 ms` | `43,106 ms` | `110.06 s` |
-| Legacy Postgres checkpoint (pre-RAG/Map fields) | `200` | Resumed without crash | `—` | `1,511 ms` | `—` | `101.89 s` |
+#### Live Geocode Grounding Check (`35 km` city-radius bound, RAG ON vs. RAG OFF)
 
-#### Live RAG-on vs. RAG-off Geocode Grounding (`n = 2` destinations, `4` itineraries)
-
-| Destination | RAG ON Grounding | RAG ON `guide_ms` / `map_ms` | RAG OFF Grounding | RAG OFF `map_ms` |
+| Destination | RAG ON Grounding (`≤35 km`) | RAG ON `guide_ms` / `map_ms` | RAG OFF Grounding (`≤35 km`) | RAG OFF `map_ms` |
 |---|---:|---:|---:|---:|
-| `Paris` (`4` days) | `1.000` (`12/12` stops, `5` citations) | `3,223 ms` / `54,784 ms` | `1.000` (`12/12` stops) | `36,864 ms` |
-| `Tokyo` (`5` days) | `1.000` (`6/6` stops, `5` citations) | `2,030 ms` / `41,924 ms` | `1.000` (`12/12` stops) | `53,248 ms` |
-| **Total (`n = 2`)** | **`1.000` (`18/18`)** | `2.0–3.2 s` guide overhead | **`1.000` (`24/24`)** | `delta = 0.000` |
+| `Kathmandu` (`3` days) | `0.8182` (`9/11`, max `12,132.86 km`) | `2,635 ms` / `2,260 ms` *(lazy)* | `1.000` (`11/11`, max `4.65 km`) | `27,976 ms` |
+| `Marrakech` (`3` days) | `1.000` (`12/12`, max `4.66 km`) | `1,995 ms` / `28,853 ms` | `1.000` (`12/12`, max `4.66 km`) | `26,734 ms` |
+| **Total (`n = 2`, `23` stops each)** | **`0.9130` (`21/23`)** | `2.0–2.6 s` guide overhead | **`1.000` (`23/23`)** | `delta = -0.087` |
 
-> Both modes achieved `1.000` geocode grounding on well-known cities (`Paris`, `Tokyo`), while RAG ON grounded the plans with `5` verifiable Wikivoyage citations per trip in `2.0–3.2 s`. The 3rd eval destination (`Rome`) hit Groq's `200,000` TPD cap on `openai/gpt-oss-20b` (`197,650 / 200,000` used). (`map_ms` above includes Nominatim `8s` read timeouts prior to cutting the timeout to `4s` in `geocode.py`.)
+> Earlier `150 km`-bound checks on `Paris` and `Tokyo` both scored `1.000` (`18/18` vs `24/24`). Tightening the radius to `35 km` on less-famous cities exposed geocoder/stop mismatches in `Kathmandu`, and RAG ON did **not** improve geocode grounding (`0.913` vs. `1.000`). Accordingly, we do **not** claim RAG reduces hallucination from this proxy; its measured value is returning `5` verifiable Wikivoyage/Tavily citations per trip in `~2.0–2.6 s`.
+
+#### Runtime Memory & Lazy Map Latency (Docker `travelai-app-1`)
+- **Full-app container memory (`docker stats`)**: **`285 MiB`** idle and **`297 MiB`** after executing a live `Kathmandu` trip (LangGraph + `psycopg` + MCP subprocesses + FastEmbed ONNX embedder), within Render's `512 MB` free tier.
+- **Lazy browser geocoding (`MAP_LAZY_GEOCODE=true`)**: Deferring uncached Nominatim lookups from `map_stops` to progressive browser `/api/geocode` calls cut server `map_ms` on cold `Kathmandu` runs from `~28 s` to **`2,255 ms`** (`56.33 s` total API time).
 
 ## ⚠️ Limitations
 
-- **Groq free-tier token limits**: `openai/gpt-oss-20b` on Groq's on-demand tier enforces `8,000` tokens/minute and `200,000` tokens/day; prompt payloads are capped and `ChatGroq` retries `429`s, or you can switch `GROQ_MODEL` in `.env`.
+- **Render free-tier lifecycle**: Free web services sleep after ~15 minutes of inactivity (`~50 s` cold wake-up), and Render free-tier PostgreSQL databases expire after `30` days unless upgraded or recreated.
+- **Groq free-tier token limits**: `openai/gpt-oss-20b` on Groq's on-demand tier enforces `8,000` tokens/minute and `200,000` tokens/day; prompt payloads are capped and `ChatGroq` retries `429`s (causing occasional `~30s` backoff on rapid consecutive follow-ups).
 - **Live flight pricing**: AviationStack's free tier restricts `list_airports` / `list_airlines` and does not provide live ticket prices (`flight_agent` degrades gracefully with LLM route guidance).
-- **Knowledge base coverage**: The prebuilt Wikivoyage index covers 30 popular cities (`kb/index/`); other destinations fall back to Tavily web search when `TAVILY_API_KEY` is configured.
-- **Geocoding throughput**: Nominatim enforces ~1 request/second on uncached lookups (cached in Redis when `REDIS_URL` is available, with Photon fallback and per-session rate limiting on `/api/geocode`).
-- **Memory budget on 512 MB hosts**: Running both the embedding model and cross-encoder reranker reaches ~`700 MB` RSS, so [Dockerfile](Dockerfile) sets `RAG_ENABLE_RERANKER=false` by default (~`390 MB` RSS) to fit Render's 512 MB free tier.
+- **Knowledge base coverage**: The prebuilt Wikivoyage index covers up to 30 popular cities (`kb/index/`); uncached build-time fetches from Wikivoyage can occasionally rate-limit (`429`) tail cities, in which case queries fall back to Tavily web search when `TAVILY_API_KEY` is configured.
+- **Geocoding throughput**: Nominatim enforces ~1 request/second on uncached lookups (cached in Redis when `REDIS_URL` is available, with Photon fallback and proxy-aware rate limiting on `/api/geocode`).
+- **Memory budget on 512 MB hosts**: Enabling the cross-encoder reranker reaches `~695 MB` RSS offline, so [Dockerfile](Dockerfile) sets `RAG_ENABLE_RERANKER=false` (`297 MiB` observed container RAM).
 - **No trip-history sidebar**: Conversations persist via PostgreSQL `thread_id` while open, and `New trip` resets the active thread, without a multi-trip history sidebar in the UI.
 
 ## 🤔 Troubleshooting <a name = "troubleshooting"></a>

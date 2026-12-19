@@ -131,6 +131,41 @@ def test_reranker_env_toggle_skips_cross_encoder():
 
 
 def test_eval_set_has_40_plus_diverse_questions():
-    assert len(DEFAULT_RETRIEVAL_EVAL_SET) >= 40
-    kinds = {item["kind"] for item in DEFAULT_RETRIEVAL_EVAL_SET}
-    assert kinds == {"in_kb", "out_of_kb", "negative"}
+    assert len(DEFAULT_RETRIEVAL_EVAL_SET) >= 70
+    negatives = [item for item in DEFAULT_RETRIEVAL_EVAL_SET if item["kind"] == "negative"]
+    assert len(negatives) >= 30
+
+
+def test_feedback_endpoint_is_rate_limited():
+    app_module._feedback_requests.clear()
+    client = TestClient(app_module.app)
+    with patch.object(app_module.settings, "FEEDBACK_RATE_LIMIT_REQUESTS", 2), patch(
+        "app.record_user_feedback",
+        return_value={"already_rated": False, "decision_id": "d1", "arm": "hybrid_balanced", "rating": 1},
+    ):
+        assert client.post("/api/feedback", json={"decision_id": "d1", "rating": 1}).status_code == 200
+        assert client.post("/api/feedback", json={"decision_id": "d2", "rating": 1}).status_code == 200
+        limited = client.post("/api/feedback", json={"decision_id": "d3", "rating": 1})
+
+    assert limited.status_code == 429
+    app_module._feedback_requests.clear()
+
+
+def test_followup_detection_and_graph_routing():
+    from src.graph.graph import route_entry
+    from src.graph.runner import is_followup_query
+
+    saved = {"user_query": "4 days in Paris", "itinerary": "Day 1: Louvre"}
+    assert is_followup_query("Make Day 2 cheaper", saved) is True
+    assert is_followup_query("Plan a 5 day trip to Tokyo", saved) is False
+    assert is_followup_query("Make Day 2 cheaper", {}) is False
+
+    assert route_entry({"is_followup": False, "itinerary": "", "user_query": "Paris"}) == "full_pipeline"
+    assert (
+        route_entry({"is_followup": True, "itinerary": "Day 1: Louvre", "user_query": "Make Day 2 cheaper"})
+        == "followup_itinerary"
+    )
+    assert (
+        route_entry({"is_followup": True, "itinerary": "Day 1: Louvre", "user_query": "What currency do they use?"})
+        == "followup_qa"
+    )

@@ -100,12 +100,16 @@ def _ensure_optional_stubs() -> None:
                 self.state_cls = state_cls
                 self.nodes = {}
                 self.edges = []
+                self.conditional_edges = []
 
             def add_node(self, name, fn):
                 self.nodes[name] = fn
 
             def add_edge(self, src, dst):
                 self.edges.append((src, dst))
+
+            def add_conditional_edges(self, src, path, mapping):
+                self.conditional_edges.append((src, path, mapping))
 
         lg_pg.PostgresSaver = _FakePostgresSaver
         lg_graph.START = "__start__"
@@ -268,6 +272,56 @@ def test_retrieve_destination_guide_falls_back_to_tavily_when_kb_missing():
     assert "[1] (Tavily Web Guide: Reykjavik)" in out["snippets_text"]
     assert len(out["citations"]) == 1
     assert out["llm_calls_used"] == 1
+
+
+def test_retrieve_uses_dense_confidence_fallback_without_reranker():
+    chunks = [
+        {
+            "id": 0,
+            "city": "Bangkok",
+            "section": "Eat",
+            "category": "food",
+            "text": "Pad thai and mango sticky rice stalls along Sukhumvit.",
+            "source": "wikivoyage",
+            "url": "https://en.wikivoyage.org/wiki/Bangkok",
+        }
+    ]
+    embeddings = np.array([[1.0, 0.0]], dtype=np.float32)
+    index = KnowledgeBaseIndex(chunks=chunks, embeddings=embeddings)
+
+    rewrite_out = {
+        "month": "",
+        "budget": "",
+        "interests": ["skiing"],
+        "categories": ["activities"],
+        "search_query": "Bangkok alpine ski resorts",
+        "llm_calls": 1,
+    }
+    tavily_hits = [
+        {
+            "city": "Bangkok",
+            "section": "Web Travel Guide",
+            "category": "overview",
+            "text": "No alpine ski resorts exist in tropical Bangkok.",
+            "source": "tavily",
+            "url": "",
+            "score": 1.0,
+        }
+    ]
+
+    with patch("src.rag.retriever.settings.RAG_ENABLE_RERANKER", False), patch(
+        "src.rag.retriever.settings.RAG_MIN_DENSE_CONFIDENCE", 0.62
+    ), patch("src.rag.retriever.settings.RAG_ENABLE_TAVILY_FALLBACK", True), patch(
+        "src.rag.retriever.rewrite_guide_query", return_value=rewrite_out
+    ), patch("src.rag.retriever.get_kb_index", return_value=index), patch(
+        "src.rag.retriever._embed_query",
+        return_value=np.array([0.35, 0.9367], dtype=np.float32),
+    ), patch("src.rag.retriever._tavily_fallback", return_value=tavily_hits):
+        out = retrieve_destination_guide("ski resorts in Bangkok", destination="Bangkok")
+
+    assert out["reranked"] is False
+    assert out["used_fallback"] is True
+    assert any(c["source"] == "tavily" for c in out["citations"])
 
 
 def test_destination_guide_node_respects_use_rag_toggle():
