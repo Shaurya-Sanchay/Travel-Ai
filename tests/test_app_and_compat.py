@@ -196,3 +196,14 @@ def test_travel_stream_and_input_limit_and_429_message():
     assert '"type": "node"' in resp.text
     assert '"type": "result"' in resp.text
     assert '"type": "error"' not in resp.text
+
+
+def test_monitor_endpoint_exposes_rag_calibration_and_geo_metrics():
+    client = TestClient(app_module.app)
+    resp = client.get("/api/monitor")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["rag"]["config"]["dense_threshold"] == app_module.settings.RAG_MIN_DENSE_CONFIDENCE
+    assert "counters" in data["rag"]
+    assert "radius_rejections" in data["geo"]
+    assert data["eval_baseline"]["hybrid_rrf"]["test_neg_rejected_rate"] == 1.0

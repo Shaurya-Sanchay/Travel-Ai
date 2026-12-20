@@ -41,6 +41,12 @@
   var rlScrim = $("rlScrim");
   var rlBody  = $("rlBody");
 
+  var monitorModal   = $("monitorModal");
+  var monitorScrim   = $("monitorScrim");
+  var monitorBody    = $("monitorBody");
+  var monitorBtn     = $("monitorBtn");
+  var monitorRefresh = $("monitorRefresh");
+
   /* ---------------- state ---------------- */
 
   var THEME_KEY = "travelai.theme";
@@ -439,6 +445,102 @@
 
   if ($("rlClose")) $("rlClose").addEventListener("click", closeRlModal);
   if (rlScrim) rlScrim.addEventListener("click", closeRlModal);
+
+  /* ---------------- RAG calibration & live monitor modal ---------------- */
+
+  function closeMonitorModal() {
+    if (!monitorModal) return;
+    monitorModal.hidden = true;
+    monitorScrim.hidden = true;
+  }
+
+  function loadMonitorData() {
+    if (!monitorBody) return;
+    monitorBody.innerHTML = "";
+    monitorBody.appendChild(el("p", "cred-loading", "Loading live calibration & telemetry…"));
+
+    fetch("/api/monitor", { cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        monitorBody.innerHTML = "";
+        var rag = data.rag || {};
+        var cfg = rag.config || {};
+        var counters = rag.counters || {};
+        var geo = data.geo || {};
+        var base = (data.eval_baseline || {}).hybrid_rrf || {};
+
+        var ragSec = el("div", "detail-section");
+        ragSec.appendChild(el("h4", "detail-heading", "🎯 Live RAG+ Calibration (" + (cfg.confidence_metric || "dense_cosine") + ")"));
+        var ragPills = el("div", "timing-pills");
+        ragPills.appendChild(el("span", "timing-pill", "Dense threshold: " + cfg.dense_threshold));
+        ragPills.appendChild(el("span", "timing-pill", "Mean score: " + (rag.mean_observed_confidence != null ? rag.mean_observed_confidence : "—")));
+        ragPills.appendChild(el("span", "timing-pill", "Queries: " + (counters.total_queries || 0)));
+        ragPills.appendChild(el("span", "timing-pill", "Prebuilt KB: " + (counters.prebuilt_hits || 0)));
+        ragPills.appendChild(el("span", "timing-pill", "On-Demand KB: " + (counters.ondemand_hits || 0)));
+        ragPills.appendChild(el("span", "timing-pill", "Tavily fallback: " + (counters.tavily_fallbacks || 0)));
+        ragPills.appendChild(el("span", "timing-pill", "Rejected (<thresh): " + (counters.below_threshold_count || 0)));
+        ragSec.appendChild(ragPills);
+        monitorBody.appendChild(ragSec);
+
+        var baseSec = el("div", "detail-section");
+        baseSec.appendChild(el("h4", "detail-heading", "📊 Verified Eval Baseline (" + ((data.eval_baseline || {}).dataset || "") + ")"));
+        var basePills = el("div", "timing-pills");
+        basePills.appendChild(el("span", "timing-pill", "Hit@5: " + base.hit_at_5));
+        basePills.appendChild(el("span", "timing-pill", "MRR@5: " + base.mrr_at_5));
+        basePills.appendChild(el("span", "timing-pill", "Mean latency: " + base.mean_latency_ms + " ms"));
+        basePills.appendChild(el("span", "timing-pill", "In-KB kept: " + base.in_kb_kept_rate));
+        basePills.appendChild(el("span", "timing-pill", "Cal neg rejected: " + base.cal_neg_rejected_rate));
+        basePills.appendChild(el("span", "timing-pill", "Test neg rejected: " + base.test_neg_rejected_rate));
+        baseSec.appendChild(basePills);
+        monitorBody.appendChild(baseSec);
+
+        var geoSec = el("div", "detail-section");
+        geoSec.appendChild(el("h4", "detail-heading", "📍 Geocode Providers & " + (geo.max_radius_km || 50) + " km Guard"));
+        var geoPills = el("div", "timing-pills");
+        geoPills.appendChild(el("span", "timing-pill", "Lookups: " + (geo.lookups || 0)));
+        geoPills.appendChild(el("span", "timing-pill", "Nominatim: " + (geo.nominatim_hits || 0)));
+        geoPills.appendChild(el("span", "timing-pill", "Photon: " + (geo.photon_hits || 0)));
+        geoPills.appendChild(el("span", "timing-pill", "ArcGIS: " + (geo.arcgis_hits || 0)));
+        geoPills.appendChild(el("span", "timing-pill", "Radius rejected: " + (geo.radius_rejections || 0)));
+        geoSec.appendChild(geoPills);
+        monitorBody.appendChild(geoSec);
+
+        var recent = rag.recent || [];
+        var recSec = el("div", "detail-section");
+        recSec.appendChild(el("h4", "detail-heading", "🕒 Recent Retrievals"));
+        if (!recent.length) {
+          recSec.appendChild(el("p", "cred-hint", "No live queries recorded yet in this server process. Run a trip to populate telemetry."));
+        } else {
+          var list = el("div", "rl-stats-list");
+          recent.slice(0, 10).forEach(function (ev) {
+            var row = el("div", "rl-arm-row");
+            var top = el("div", "rl-arm-top");
+            top.appendChild(el("strong", null, ev.destination + " (" + ev.source_mode + ")"));
+            top.appendChild(el("span", "rl-arm-metrics", "score=" + ev.confidence + " vs " + ev.threshold + (ev.passed_calibration ? " · KEPT" : " · FALLBACK")));
+            row.appendChild(top);
+            list.appendChild(row);
+          });
+          recSec.appendChild(list);
+        }
+        monitorBody.appendChild(recSec);
+      })
+      .catch(function () {
+        monitorBody.innerHTML = "";
+        monitorBody.appendChild(el("p", "cred-loading", "Could not load monitor telemetry."));
+      });
+  }
+
+  function openMonitorModal() {
+    if (!monitorModal) return;
+    monitorModal.hidden = false;
+    monitorScrim.hidden = false;
+    loadMonitorData();
+  }
+
+  if (monitorBtn) monitorBtn.addEventListener("click", openMonitorModal);
+  if (monitorRefresh) monitorRefresh.addEventListener("click", loadMonitorData);
+  if ($("monitorClose")) $("monitorClose").addEventListener("click", closeMonitorModal);
+  if (monitorScrim) monitorScrim.addEventListener("click", closeMonitorModal);
 
   /* ============================================================
      message rendering

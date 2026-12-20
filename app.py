@@ -38,9 +38,9 @@ from src.config.settings import (
     CORS_ORIGINS,
     WARMUP_ON_STARTUP,
 )
-from src.geo.geocode import geocode_within_destination
+from src.geo.geocode import geocode_within_destination, get_geo_metrics
 from src.graph.runner import run_travel_agent, stream_travel_agent
-from src.rag.retriever import warmup_rag
+from src.rag.retriever import get_rag_metrics, warmup_rag
 from src.rl.bandit import get_bandit, record_user_feedback
 
 # This is to allow nested event loops for async calls in FastAPI
@@ -499,6 +499,40 @@ async def rl_stats(request: Request):
     credentials = get_credentials_for(_session_id(request))
     with use_credentials(credentials):
         return JSONResponse(content=get_bandit().stats())
+
+
+@app.get("/api/monitor")
+async def monitor_metrics(request: Request):
+    """Live telemetry covering RAG calibration, geocoding providers, bandit pulls, and benchmark baseline."""
+
+    _ = request
+    return JSONResponse(
+        content={
+            "rag": get_rag_metrics(),
+            "geo": get_geo_metrics(),
+            "bandit": get_bandit().stats(),
+            "cache": cache.status(),
+            "eval_baseline": {
+                "dataset": "n=70 (30 in-KB, 10 out-of-KB, 15 cal + 15 held-out test negatives)",
+                "hybrid_rrf": {
+                    "hit_at_5": 1.0,
+                    "mrr_at_5": 0.9667,
+                    "mean_latency_ms": 15.11,
+                    "dense_threshold": 0.62,
+                    "in_kb_kept_rate": 0.9667,
+                    "cal_neg_rejected_rate": 0.9333,
+                    "test_neg_rejected_rate": 1.0,
+                },
+                "reranker_comparison": {
+                    "mrr_at_5": 0.9278,
+                    "mean_latency_ms": 659.29,
+                    "offline_rss_mb": 694.91,
+                    "status": "disabled_in_prod",
+                },
+                "docker_memory_mib": {"idle": 360.8, "in_kb_trip": 297.0, "ondemand_kb_trip": 494.3},
+            },
+        }
+    )
 
 
 @app.head("/", include_in_schema=False)

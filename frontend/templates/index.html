@@ -49,6 +49,10 @@
             <span class="btn-label">New trip</span>
           </button>
 
+          <button class="icon-btn" id="monitorBtn" type="button" aria-label="RAG &amp; Calibration Monitor" title="Monitor RAG calibration &amp; live metrics">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 3 5-6"/></svg>
+          </button>
+
           <button class="icon-btn" id="settingsBtn" type="button" aria-label="Settings" title="Settings">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
           </button>
@@ -250,6 +254,24 @@
       </button>
     </div>
     <div class="modal-body" id="rlBody"></div>
+  </div>
+
+  <!-- ============ MONITOR MODAL ============ -->
+  <div class="modal-scrim" id="monitorScrim" hidden></div>
+  <div class="modal" id="monitorModal" role="dialog" aria-modal="true" aria-labelledby="monitorTitle" hidden>
+    <div class="modal-head">
+      <div class="modal-heading">
+        <h2 id="monitorTitle">RAG+ Calibration &amp; System Monitor</h2>
+        <p>Live retrieval confidence scores, fallback routing, geocoding providers, and offline benchmark baselines.</p>
+      </div>
+      <button class="icon-btn" id="monitorClose" type="button" aria-label="Close monitor">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="modal-body" id="monitorBody"></div>
+    <div class="modal-foot">
+      <button class="btn btn-primary btn-sm" id="monitorRefresh" type="button">Refresh</button>
+    </div>
   </div>
 
   <!-- toast -->

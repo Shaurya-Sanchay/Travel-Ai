@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from collections import deque
+from datetime import datetime, timezone
 import json
 import logging
 import re
+import threading
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Optional
@@ -504,6 +507,72 @@ def _get_ondemand_city_index(destination_key: str) -> Optional[KnowledgeBaseInde
         return None
 
 
+_metrics_lock = threading.Lock()
+_rag_events: deque[dict] = deque(maxlen=40)
+_rag_counters = {
+    "total_queries": 0,
+    "prebuilt_hits": 0,
+    "ondemand_hits": 0,
+    "tavily_fallbacks": 0,
+    "below_threshold_count": 0,
+}
+
+
+def _record_rag_telemetry(
+    destination: Optional[str],
+    source_mode: str,
+    confidence: float,
+    threshold: float,
+    reranked: bool,
+    below_threshold: bool,
+    citations_count: int,
+) -> None:
+    with _metrics_lock:
+        _rag_counters["total_queries"] += 1
+        if source_mode == "prebuilt_kb":
+            _rag_counters["prebuilt_hits"] += 1
+        elif source_mode == "ondemand_kb":
+            _rag_counters["ondemand_hits"] += 1
+        if source_mode == "tavily_fallback" or "tavily" in source_mode:
+            _rag_counters["tavily_fallbacks"] += 1
+        if below_threshold:
+            _rag_counters["below_threshold_count"] += 1
+        _rag_events.appendleft(
+            {
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "destination": destination or "unspecified",
+                "source_mode": source_mode,
+                "confidence": round(float(confidence), 4),
+                "threshold": threshold,
+                "confidence_metric": "cross_encoder" if reranked else "dense_cosine",
+                "passed_calibration": not below_threshold,
+                "citations": citations_count,
+            }
+        )
+
+
+def get_rag_metrics() -> dict:
+    """Return live RAG+ calibration threshold configuration and recent telemetry."""
+
+    with _metrics_lock:
+        events = list(_rag_events)
+        counters = dict(_rag_counters)
+    confs = [e["confidence"] for e in events if e["confidence"] > 0]
+    return {
+        "config": {
+            "confidence_metric": "cross_encoder" if settings.RAG_ENABLE_RERANKER else "dense_cosine",
+            "dense_threshold": settings.RAG_MIN_DENSE_CONFIDENCE,
+            "rerank_threshold": settings.RAG_MIN_CONFIDENCE,
+            "reranker_enabled": settings.RAG_ENABLE_RERANKER,
+            "ondemand_kb_enabled": settings.RAG_ENABLE_ONDEMAND_KB,
+            "tavily_fallback_enabled": settings.RAG_ENABLE_TAVILY_FALLBACK,
+        },
+        "counters": counters,
+        "mean_observed_confidence": round(sum(confs) / len(confs), 4) if confs else None,
+        "recent": events[:15],
+    }
+
+
 def retrieve_destination_guide(
     user_query: str,
     destination: Optional[str] = None,
@@ -528,6 +597,14 @@ def retrieve_destination_guide(
     reranked = False
     confidence = 0.0
 
+    source_mode = "none"
+    below_thresh = False
+    active_threshold = (
+        settings.RAG_MIN_CONFIDENCE
+        if settings.RAG_ENABLE_RERANKER
+        else settings.RAG_MIN_DENSE_CONFIDENCE
+    )
+
     if index is not None:
         search_out = index.search(
             query=search_query,
@@ -537,6 +614,7 @@ def retrieve_destination_guide(
             bm25_weight=bm25_weight,
             dense_weight=dense_weight,
         )
+        used_ondemand = False
         if (
             settings.RAG_ENABLE_ONDEMAND_KB
             and not search_out["in_kb"]
@@ -553,21 +631,25 @@ def retrieve_destination_guide(
                     bm25_weight=bm25_weight,
                     dense_weight=dense_weight,
                 )
+                used_ondemand = True
         hits = search_out["results"]
         confidence = search_out["confidence"]
         reranked = search_out["reranked"]
 
-        threshold = (
+        active_threshold = (
             settings.RAG_MIN_CONFIDENCE
             if reranked
             else settings.RAG_MIN_DENSE_CONFIDENCE
         )
         has_dense_signal = any(float(h.get("dense_score", 0.0)) > 0.0 for h in hits)
         check_confidence = reranked or has_dense_signal
+        below_thresh = bool(hits and check_confidence and confidence < active_threshold)
+        if hits and search_out["in_kb"]:
+            source_mode = "ondemand_kb" if used_ondemand else "prebuilt_kb"
         low_confidence = (
             not hits
             or not search_out["in_kb"]
-            or (check_confidence and confidence < threshold)
+            or below_thresh
         )
     else:
         low_confidence = True
@@ -578,10 +660,20 @@ def retrieve_destination_guide(
             if fallback_hits:
                 hits = fallback_hits if not hits else hits + fallback_hits
                 used_fallback = True
+                source_mode = "tavily_fallback" if source_mode == "none" else f"{source_mode}+tavily"
         except Exception as error:
             logger.warning("Tavily RAG fallback failed: %s", error)
 
     snippets_text, citations = format_citations(hits)
+    _record_rag_telemetry(
+        destination=destination,
+        source_mode=source_mode,
+        confidence=confidence,
+        threshold=active_threshold,
+        reranked=reranked,
+        below_threshold=below_thresh,
+        citations_count=len(citations),
+    )
 
     return {
         "snippets_text": snippets_text,

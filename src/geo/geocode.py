@@ -26,6 +26,28 @@ _nominatim_lock = threading.Lock()
 _last_nominatim_call = 0.0
 _REQUEST_TIMEOUT = 7
 
+_geo_metrics_lock = threading.Lock()
+_geo_counters = {
+    "lookups": 0,
+    "nominatim_hits": 0,
+    "photon_hits": 0,
+    "arcgis_hits": 0,
+    "radius_rejections": 0,
+    "misses": 0,
+}
+
+
+def _bump_geo(field: str) -> None:
+    with _geo_metrics_lock:
+        _geo_counters[field] = _geo_counters.get(field, 0) + 1
+
+
+def get_geo_metrics() -> dict:
+    """Return geocoder provider hit counts and out-of-radius rejections."""
+
+    with _geo_metrics_lock:
+        return {**dict(_geo_counters), "max_radius_km": settings.GEOCODE_MAX_RADIUS_KM}
+
 
 def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
     """Great-circle distance between two coordinates in kilometers."""
@@ -219,6 +241,7 @@ def _geocode_query_cached(normalized_query: str) -> Optional[dict]:
         try:
             hit = search_fn(normalized_query)
             if hit is not None:
+                _bump_geo(f"{provider_name}_hits")
                 return hit
             last_error = None
         except requests.RequestException as error:
@@ -296,15 +319,18 @@ def geocode_within_destination(
     if not name or not name.strip():
         return None
 
+    _bump_geo("lookups")
     radius = settings.GEOCODE_MAX_RADIUS_KM if max_radius_km is None else float(max_radius_km)
     query = _build_query(name, destination)
 
     try:
         raw_hit = _geocode_query_cached(query)
     except requests.RequestException:
+        _bump_geo("misses")
         return None
 
     if not raw_hit:
+        _bump_geo("misses")
         return None
 
     if not destination or not destination.strip():
@@ -320,6 +346,7 @@ def geocode_within_destination(
         if dist <= radius:
             return _strip_candidates(cand)
 
+    _bump_geo("radius_rejections")
     logger.info(
         "Rejected out-of-radius geocode hit for %r in %r (> %.1f km)",
         name,
