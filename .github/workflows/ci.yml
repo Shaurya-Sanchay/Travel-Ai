@@ -21,6 +21,9 @@ jobs:
       - name: Run unit tests
         run: uv run --with pytest pytest -v tests/
 
+      - name: Lint Python with ruff
+        run: uv run --with ruff ruff check --select E,F,W --ignore E402,E501 app.py src/ tests/
+
       - name: Syntax check Python modules
         run: |
           uv run python -m py_compile app.py \

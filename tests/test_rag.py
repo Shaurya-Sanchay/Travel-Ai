@@ -324,6 +324,57 @@ def test_retrieve_uses_dense_confidence_fallback_without_reranker():
     assert any(c["source"] == "tavily" for c in out["citations"])
 
 
+def test_ondemand_wikivoyage_indexes_missing_city():
+    chunks = [
+        {
+            "id": 0,
+            "city": "Paris",
+            "section": "See",
+            "category": "sights",
+            "text": "Louvre Museum in Paris.",
+            "source": "wikivoyage",
+            "url": "https://en.wikivoyage.org/wiki/Paris",
+        }
+    ]
+    main_index = KnowledgeBaseIndex(chunks=chunks, embeddings=np.array([[1.0, 0.0]], dtype=np.float32))
+
+    ondemand_chunks = [
+        {
+            "id": 0,
+            "city": "Edinburgh",
+            "section": "See",
+            "category": "sights",
+            "text": "Edinburgh Castle dominates the Royal Mile skyline.",
+            "source": "wikivoyage",
+            "url": "https://en.wikivoyage.org/wiki/Edinburgh",
+        }
+    ]
+    ondemand_idx = KnowledgeBaseIndex(
+        chunks=ondemand_chunks,
+        embeddings=np.array([[1.0, 0.0]], dtype=np.float32),
+    )
+
+    rewrite_out = {
+        "month": "",
+        "budget": "",
+        "interests": ["castle"],
+        "categories": ["sights"],
+        "search_query": "Edinburgh castle Royal Mile",
+        "llm_calls": 1,
+    }
+    with patch("src.rag.retriever.settings.RAG_ENABLE_RERANKER", False), patch(
+        "src.rag.retriever.settings.RAG_MIN_DENSE_CONFIDENCE", 0.5
+    ), patch("src.rag.retriever.rewrite_guide_query", return_value=rewrite_out), patch(
+        "src.rag.retriever.get_kb_index", return_value=main_index
+    ), patch("src.rag.retriever._get_ondemand_city_index", return_value=ondemand_idx), patch(
+        "src.rag.retriever._embed_query", return_value=np.array([1.0, 0.0], dtype=np.float32)
+    ):
+        out = retrieve_destination_guide("Plan Edinburgh castle walk", destination="Edinburgh")
+
+    assert out["used_fallback"] is False
+    assert any("Edinburgh Castle" in c["label"] or c["city"] == "Edinburgh" for c in out["citations"])
+
+
 def test_destination_guide_node_respects_use_rag_toggle():
     disabled = destination_guide_node({"user_query": "Paris", "use_rag": False})
     assert disabled["guide_context"] == ""
@@ -343,7 +394,7 @@ def test_destination_guide_node_respects_use_rag_toggle():
 
     assert enabled["guide_context"] == fake_rag["snippets_text"]
     assert enabled["guide_citations"] == fake_rag["citations"]
-    assert enabled["llm_calls"] == 3
+    assert enabled["llm_calls"] == 1
 
 
 def test_format_citations_and_graph_wiring():
@@ -373,5 +424,5 @@ def test_format_citations_and_graph_wiring():
 
     graph = build_graph()
     assert "destination_guide" in graph.nodes
-    assert ("weather_agent", "destination_guide") in graph.edges
+    assert ("prepare_research", "destination_guide") in graph.edges
     assert ("destination_guide", "itinerary_agent") in graph.edges

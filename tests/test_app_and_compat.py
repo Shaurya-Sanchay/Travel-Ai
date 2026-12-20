@@ -56,11 +56,13 @@ def test_old_checkpoint_without_new_fields_does_not_crash():
         i_out = itinerary_agent(merged)
     merged.update(i_out)
 
-    with patch("src.geo.stops._extract_destination", return_value="Paris"), patch(
+    with patch("src.geo.stops.settings.MAP_LAZY_GEOCODE", False), patch(
+        "src.geo.stops._extract_destination", return_value="Paris"
+    ), patch(
         "src.geo.stops.extract_stops",
         return_value=[{"day": 1, "name": "Louvre Museum", "category": "sight"}],
     ), patch(
-        "src.geo.stops.geocode_place",
+        "src.geo.stops.geocode_within_destination",
         return_value={"lat": 48.8606, "lng": 2.3376, "display_name": "Louvre", "provider": "nominatim"},
     ):
         m_out = map_stops_node(merged)
@@ -91,7 +93,7 @@ def test_api_geocode_and_rate_limit():
     }
 
     with patch.object(app_module.settings, "GEOCODE_RATE_LIMIT_REQUESTS", 2), patch(
-        "app.geocode_place", return_value=hit_payload
+        "app.geocode_within_destination", return_value=hit_payload
     ):
         r1 = client.get("/api/geocode?q=Eiffel%20Tower&destination=Paris", headers={"x-forwarded-for": "1.1.1.1"})
         r2 = client.get("/api/geocode?q=Louvre&destination=Paris", headers={"x-forwarded-for": "1.1.1.1"})
@@ -157,6 +159,7 @@ def test_followup_detection_and_graph_routing():
 
     saved = {"user_query": "4 days in Paris", "itinerary": "Day 1: Louvre"}
     assert is_followup_query("Make Day 2 cheaper", saved) is True
+    assert is_followup_query("now plan Rome", saved) is False
     assert is_followup_query("Plan a 5 day trip to Tokyo", saved) is False
     assert is_followup_query("Make Day 2 cheaper", {}) is False
 
@@ -169,3 +172,27 @@ def test_followup_detection_and_graph_routing():
         route_entry({"is_followup": True, "itinerary": "Day 1: Louvre", "user_query": "What currency do they use?"})
         == "followup_qa"
     )
+
+
+def test_travel_stream_and_input_limit_and_429_message():
+    client = TestClient(app_module.app)
+
+    too_long = "x" * (app_module.settings.MAX_USER_MESSAGE_CHARS + 5)
+    assert client.post("/api/travel", json={"message": too_long}).status_code == 400
+
+    with patch("app.run_travel_agent", side_effect=RuntimeError("Error code: 429 rate_limit_exceeded")):
+        r429 = client.post("/api/travel", json={"message": "3 days in Paris"})
+    assert r429.status_code == 429
+    assert "rate limit" in r429.json()["error"].lower()
+
+    fake_events = [
+        ("meta", {"thread_id": "t_stream", "is_followup": False}),
+        ("node", {"node": "flight_agent"}),
+        ("result", {"thread_id": "t_stream", "answer": "Plan ok", "llm_calls": 3}),
+    ]
+    with patch("app.stream_travel_agent", return_value=iter(fake_events)):
+        resp = client.post("/api/travel/stream", json={"message": "3 days in Paris"})
+    assert resp.status_code == 200
+    assert '"type": "node"' in resp.text
+    assert '"type": "result"' in resp.text
+    assert '"type": "error"' not in resp.text

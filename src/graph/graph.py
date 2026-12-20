@@ -38,11 +38,19 @@ def route_entry(state: TravelState) -> str:
     return "full_pipeline"
 
 
+def prepare_research(state: TravelState) -> dict:
+    """Entry fan-out node for running independent research agents in parallel."""
+
+    _ = state
+    return {}
+
+
 def build_graph() -> StateGraph:
-    """Build the uncompiled graph. Useful for tests and for visualisation."""
+    """Build the uncompiled graph. Parallelizes flights, hotels, weather, and guide RAG+."""
 
     graph = StateGraph(TravelState)
 
+    graph.add_node("prepare_research", prepare_research)
     graph.add_node("flight_agent", flight_agent)
     graph.add_node("hotel_agent", hotel_agent)
     graph.add_node("weather_agent", weather_agent)
@@ -55,16 +63,21 @@ def build_graph() -> StateGraph:
         START,
         route_entry,
         {
-            "full_pipeline": "flight_agent",
+            "full_pipeline": "prepare_research",
             "followup_itinerary": "itinerary_agent",
             "followup_qa": "final_agent",
         },
     )
-    graph.add_edge("flight_agent", "hotel_agent")
-    graph.add_edge("flight_agent", "hotel_agent")
-    graph.add_edge("hotel_agent", "weather_agent")
-    graph.add_edge("weather_agent", "destination_guide")
+    graph.add_edge("prepare_research", "flight_agent")
+    graph.add_edge("prepare_research", "hotel_agent")
+    graph.add_edge("prepare_research", "weather_agent")
+    graph.add_edge("prepare_research", "destination_guide")
+
+    graph.add_edge("flight_agent", "itinerary_agent")
+    graph.add_edge("hotel_agent", "itinerary_agent")
+    graph.add_edge("weather_agent", "itinerary_agent")
     graph.add_edge("destination_guide", "itinerary_agent")
+
     graph.add_edge("itinerary_agent", "map_stops")
     graph.add_edge("map_stops", "final_agent")
     graph.add_edge("final_agent", END)

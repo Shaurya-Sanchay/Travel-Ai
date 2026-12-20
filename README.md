@@ -121,24 +121,29 @@ Now start the app:
 uv run python app.py
 ```
 
-Open **<http://127.0.0.1:8000>** in your browser. If you see the planner with a
-green *API connected* pill in the top bar, you're ready to go.
+Open **<http://127.0.0.1:8000>** in your browser (interactive API docs are at **`/docs`** — e.g. [travelai-api-41pj.onrender.com/docs](https://travelai-api-41pj.onrender.com/docs)).
 
 ### Architecture Graph
 
 ```mermaid
 flowchart LR
-    S([START]) -->|full_pipeline| F[flight_agent]
+    S([START]) -->|full_pipeline| P[prepare_research]
     S -->|followup_itinerary| I[itinerary_agent]
     S -->|followup_qa| A[final_agent]
-    F --> H[hotel_agent]
-    H --> W[weather_agent]
-    W --> G["destination_guide<br/>Hybrid BM25 + ONNX / Tavily Fallback"]
+    P --> F[flight_agent]
+    P --> H[hotel_agent]
+    P --> W[weather_agent]
+    P --> G["destination_guide<br/>Hybrid BM25 + ONNX / On-Demand KB / Tavily"]
+    F --> I
+    H --> I
+    W --> I
     G --> I
-    I --> M["map_stops<br/>Structured Stops + Cache Check<br/>(Uncached stops lazy-geocoded in browser)"]
+    I --> M["map_stops<br/>Radius Filter + Proximity Ordering<br/>(Uncached stops lazy-geocoded in browser)"]
     M --> A
     A --> E([END])
 ```
+
+See [Architecture Decisions](docs/DECISIONS.md) and [Changelog](CHANGELOG.md) for trade-off notes.
 
 ## 🎈 Usage <a name="usage"></a>
 
@@ -172,7 +177,7 @@ Each result card includes a **Plan / Map / Details** toggle:
 
 ### Saving, exporting and revisiting
 
-- Use the icons at the top of a result to **copy**, **download as Markdown** or **print**
+- Use the icons at the top of a result to **copy**, **download as Markdown**, **export Calendar (`.ics`)** or **print**
 - Click **New trip** to start fresh
 - Switch between **light and dark mode** with the sun/moon icon in the top bar
 
@@ -225,9 +230,16 @@ What these numbers actually show:
 
 > Earlier `150 km`-bound checks on `Paris` and `Tokyo` both scored `1.000` (`18/18` vs `24/24`). Tightening the radius to `35 km` on less-famous cities exposed geocoder/stop mismatches in `Kathmandu`, and RAG ON did **not** improve geocode grounding (`0.913` vs. `1.000`). Accordingly, we do **not** claim RAG reduces hallucination from this proxy; its measured value is returning `5` verifiable Wikivoyage/Tavily citations per trip in `~2.0–2.6 s`.
 
-#### Runtime Memory & Lazy Map Latency (Docker `travelai-app-1`)
-- **Full-app container memory (`docker stats`)**: **`285 MiB`** idle and **`297 MiB`** after executing a live `Kathmandu` trip (LangGraph + `psycopg` + MCP subprocesses + FastEmbed ONNX embedder), within Render's `512 MB` free tier.
-- **Lazy browser geocoding (`MAP_LAZY_GEOCODE=true`)**: Deferring uncached Nominatim lookups from `map_stops` to progressive browser `/api/geocode` calls cut server `map_ms` on cold `Kathmandu` runs from `~28 s` to **`2,255 ms`** (`56.33 s` total API time).
+#### Runtime Memory, Parallel SSE & Live Follow-ups (Measured in Local Docker `travelai-app-1`)
+- **Full-app container memory (`docker stats`, local Docker — not measured on Render's metrics graph yet)**:
+  - **`285–360.8 MiB`** idle / warm index; **`297 MiB`** after an in-KB `Kathmandu` trip.
+  - Adding `threads=1` (`batch_size=16`) to FastEmbed ONNXRuntime reduced container peak RSS after batch-embedding an on-demand `Edinburgh` city page from **`1.054 GiB`** down to **`494.3 MiB`** (still close to a `512 MB` limit; set `RAG_ENABLE_ONDEMAND_KB=false` for extra headroom).
+- **Parallel research + Lazy map (`MAP_LAZY_GEOCODE=true`)**: `flight_agent`, `hotel_agent`, `weather_agent`, and `destination_guide` fan out in parallel (`~53–61 s` cold on-demand `Edinburgh` stream with `7` Wikivoyage citations), with server `map_ms` at **`2.0–2.7 s`**.
+- **Live Follow-up & Radius Checks (`http://127.0.0.1:8001/api/travel/stream` + `/api/geocode`)**:
+  - `followup_qa` (*"What currency should I use here?"*): **`16.1 s`** (incl. script wait; routed strictly to `["final_agent"]`, `166` chars).
+  - `followup_itinerary` (*"Make Day 2 cheaper"*): routed to `["itinerary_agent", "map_stops", "final_agent"]`.
+  - New trip on existing thread (*"now plan Rome"*): reset to full parallel pipeline (`is_followup: false`) with Rome citations.
+  - `50 km` city-radius guard (`/api/geocode`): rejected `Times Square` in `Paris` (`result: null`) while returning `Eiffel Tower, Paris`.
 
 ## ⚠️ Limitations
 
@@ -236,7 +248,7 @@ What these numbers actually show:
 - **Live flight pricing**: AviationStack's free tier restricts `list_airports` / `list_airlines` and does not provide live ticket prices (`flight_agent` degrades gracefully with LLM route guidance).
 - **Knowledge base coverage**: The prebuilt Wikivoyage index covers up to 30 popular cities (`kb/index/`); uncached build-time fetches from Wikivoyage can occasionally rate-limit (`429`) tail cities, in which case queries fall back to Tavily web search when `TAVILY_API_KEY` is configured.
 - **Geocoding throughput**: Nominatim enforces ~1 request/second on uncached lookups (cached in Redis when `REDIS_URL` is available, with Photon fallback and proxy-aware rate limiting on `/api/geocode`).
-- **Memory budget on 512 MB hosts**: Enabling the cross-encoder reranker reaches `~695 MB` RSS offline, so [Dockerfile](Dockerfile) sets `RAG_ENABLE_RERANKER=false` (`297 MiB` observed container RAM).
+- **Memory budget on 512 MB hosts**: Enabling the cross-encoder reranker reaches `~695 MB` RSS offline, so [Dockerfile](Dockerfile) sets `RAG_ENABLE_RERANKER=false`. On-demand batch embedding pushes local Docker container RAM to **`494.3 MiB`** (`threads=1`), leaving narrow headroom on `512 MB` hosts unless `RAG_ENABLE_ONDEMAND_KB=false`.
 - **No trip-history sidebar**: Conversations persist via PostgreSQL `thread_id` while open, and `New trip` resets the active thread, without a multi-trip history sidebar in the UI.
 
 ## 🤔 Troubleshooting <a name = "troubleshooting"></a>
@@ -278,7 +290,7 @@ involves live data and AI calls. 30–90 seconds is normal.
 
 ## 🤝 Contributing <a name = "contributing"></a>
 
-Contributions are welcome. This project is actively being developed, so there's
+Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for setup, lint, and test checks. This project is actively being developed, so there's
 plenty to pick up.
 
 ### Getting set up

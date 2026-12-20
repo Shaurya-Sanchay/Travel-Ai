@@ -128,9 +128,38 @@
       map.setView([20, 0], 2);
     }
 
+    function haversineKm(aLat, aLng, bLat, bLng) {
+      var R = 6371;
+      var toRad = Math.PI / 180;
+      var dLat = (bLat - aLat) * toRad;
+      var dLng = (bLng - aLng) * toRad;
+      var s = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(aLat * toRad) * Math.cos(bLat * toRad) *
+        Math.sin(dLng / 2) * Math.sin(dLng / 2);
+      return 2 * R * Math.atan2(Math.sqrt(s), Math.sqrt(1 - s));
+    }
+
+    function routeDistanceKm() {
+      var total = 0;
+      seenDays.forEach(function (d) {
+        if (activeDay !== null && d !== activeDay) return;
+        var dayEntries = entries.filter(function (e) { return e.day === d; });
+        for (var i = 1; i < dayEntries.length; i++) {
+          total += haversineKm(
+            dayEntries[i - 1].point.lat,
+            dayEntries[i - 1].point.lng,
+            dayEntries[i].point.lat,
+            dayEntries[i].point.lng
+          );
+        }
+      });
+      return total;
+    }
+
     function updateCountText(donePending, totalPending) {
       var n = entries.length;
-      var base = n + (n === 1 ? " stop" : " stops");
+      var km = routeDistanceKm();
+      var base = n + (n === 1 ? " stop" : " stops") + (km >= 0.2 ? " · ~" + km.toFixed(1) + " km route" : "");
       if (totalPending > 0 && donePending < totalPending) {
         countLabel.textContent = base + " · plotting " + donePending + "/" + totalPending + "…";
         countLabel.classList.add("is-loading");

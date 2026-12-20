@@ -15,13 +15,14 @@ import argparse
 import json
 import math
 import random
+import re
 import statistics
 import sys
 import time
 from typing import Any, Optional
 
 from src.config import settings
-from src.geo.geocode import geocode_place
+from src.geo.geocode import geocode_place, haversine_km
 from src.geo.stops import extract_stops
 from src.rag.retriever import KnowledgeBaseIndex, get_kb_index
 from src.rl.bandit import LinUCBBandit, RETRIEVAL_ARMS
@@ -107,21 +108,6 @@ DEFAULT_GROUNDING_EVAL_QUERIES = [
     {"destination": "Marrakech", "query": "Plan a 3 day Marrakech trip focused on the medina, gardens, and Moroccan food."},
     {"destination": "Hanoi", "query": "Plan a 3 day Hanoi trip focused on the Old Quarter, lakes, and street food."},
 ]
-
-
-def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
-    """Great-circle distance between two coordinates in kilometers."""
-
-    r_km = 6371.0
-    phi1, phi2 = math.radians(lat1), math.radians(lat2)
-    d_phi = math.radians(lat2 - lat1)
-    d_lambda = math.radians(lng2 - lng1)
-
-    a = (
-        math.sin(d_phi / 2) ** 2
-        + math.cos(phi1) * math.cos(phi2) * math.sin(d_lambda / 2) ** 2
-    )
-    return 2 * r_km * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
 
 def _summarize_scores(scores: list[float]) -> dict:
@@ -642,13 +628,111 @@ def benchmark_linucb_bandit(rounds: int = 200, seed: int = 42) -> dict:
     }
 
 
+_CITE_TAG_RE = re.compile(r"\[(\d+)\]")
+
+
+def evaluate_citation_faithfulness(
+    answer: str,
+    snippets_text: str,
+    citations: list[dict],
+    judge_llm: Any = None,
+) -> dict:
+    """
+    Audit inline citation validity (`[k]` tags vs. retrieved citations) and,
+    when `judge_llm` is provided, run a claim-support check against source text.
+    """
+
+    valid_ids = {int(c["id"]) for c in citations if "id" in c}
+    found_tags = [int(m) for m in _CITE_TAG_RE.findall(answer or "")]
+    used_valid = sorted({t for t in found_tags if t in valid_ids})
+    invalid_tags = sorted({t for t in found_tags if t not in valid_ids})
+
+    cited_lines = [
+        line.strip()
+        for line in (answer or "").splitlines()
+        if _CITE_TAG_RE.search(line)
+    ]
+
+    report: dict[str, Any] = {
+        "total_citations_available": len(valid_ids),
+        "citation_tags_emitted": len(found_tags),
+        "valid_cited_ids": used_valid,
+        "invalid_tag_ids": invalid_tags,
+        "valid_tag_ratio": round(
+            sum(1 for t in found_tags if t in valid_ids) / len(found_tags), 4
+        )
+        if found_tags
+        else 0.0,
+        "cited_lines_count": len(cited_lines),
+        "judge_score_1_to_5": None,
+        "judge_notes": None,
+    }
+
+    if judge_llm is not None and cited_lines and snippets_text:
+        prompt = (
+            "Score how faithfully the cited claims below are supported by the numbered source snippets "
+            "from 1 (unsupported/fabricated) to 5 (fully supported). Reply ONLY as JSON: "
+            '{"score": <int 1-5>, "notes": "<brief reason>"}.\n\n'
+            f"Sources:\n{snippets_text[:3000]}\n\n"
+            f"Cited Lines:\n" + "\n".join(cited_lines[:20])
+        )
+        try:
+            raw = judge_llm.invoke(prompt)
+            text = getattr(raw, "content", str(raw))
+            match = re.search(r"\{.*\}", text, flags=re.DOTALL)
+            if match:
+                parsed = json.loads(match.group(0))
+                report["judge_score_1_to_5"] = int(parsed.get("score"))
+                report["judge_notes"] = str(parsed.get("notes", ""))[:300]
+        except Exception as error:
+            report["judge_notes"] = f"Judge failed: {error}"
+
+    return report
+
+
+def compare_citation_faithfulness(
+    queries: Optional[list[dict]] = None,
+    use_judge: bool = True,
+) -> dict:
+    """Run live trips and audit citation validity + LLM-judge faithfulness."""
+
+    from src.clients.llm import get_llm
+    from src.graph.runner import run_travel_agent
+    from src.rag.retriever import retrieve_destination_guide
+
+    cases = queries or DEFAULT_GROUNDING_EVAL_QUERIES[:2]
+    judge = get_llm() if use_judge else None
+    rows: list[dict] = []
+
+    for idx, case in enumerate(cases, start=1):
+        res = run_travel_agent(case["query"], thread_id=f"eval_faith_{idx}", use_rag=True)
+        guide_out = retrieve_destination_guide(case["query"], destination=case["destination"])
+        audit = evaluate_citation_faithfulness(
+            answer=res.get("itinerary") or res.get("answer", ""),
+            snippets_text=guide_out.get("snippets_text", ""),
+            citations=res.get("guide_citations", []),
+            judge_llm=judge,
+        )
+        rows.append({"destination": case["destination"], **audit})
+
+    scored = [r["judge_score_1_to_5"] for r in rows if r["judge_score_1_to_5"] is not None]
+    return {
+        "n": len(rows),
+        "mean_valid_tag_ratio": round(statistics.mean(r["valid_tag_ratio"] for r in rows), 4)
+        if rows
+        else 0.0,
+        "mean_judge_score": round(statistics.mean(scored), 2) if scored else None,
+        "per_query": rows,
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Evaluate TravelAI RAG retrieval (Hit@K), benchmarks, and geocode grounding."
+        description="Evaluate TravelAI RAG retrieval (Hit@K), benchmarks, faithfulness, and geocode grounding."
     )
     parser.add_argument(
         "--mode",
-        choices=["retrieval", "grounding", "benchmark", "all"],
+        choices=["retrieval", "grounding", "benchmark", "faithfulness", "all"],
         default="retrieval",
         help="Which evaluation to run.",
     )
@@ -680,6 +764,9 @@ def main() -> None:
 
     if args.mode in ("grounding", "all"):
         report["grounding"] = compare_rag_vs_no_rag()
+
+    if args.mode in ("faithfulness", "all"):
+        report["faithfulness"] = compare_citation_faithfulness()
 
     print(json.dumps(report, indent=2))
 

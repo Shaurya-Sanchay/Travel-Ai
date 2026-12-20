@@ -592,6 +592,20 @@
       setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
     }));
 
+    tools.appendChild(toolButton("Export Calendar (.ics)", "M8 2v4m8-4v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z", function () {
+      var icsText = buildIcsCalendar(result, mapPoints.concat(pendingStops));
+      var blob = new Blob([icsText], { type: "text/calendar;charset=utf-8" });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = "travelai-itinerary.ics";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      toast("Downloaded calendar (.ics)");
+    }));
+
     tools.appendChild(toolButton("Print", "M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2M6 14h12v7H6z", function () {
       window.print();
     }));
@@ -602,6 +616,9 @@
     var body = el("div", "card-body");
     var planPane = el("div", "plan-pane");
     planPane.appendChild(mdBlock(result.answer, "The agent returned an empty response."));
+    var disclaimer = el("p", "cred-hint", "Estimates only: airfares and budgets are approximate and flight live pricing requires a paid AviationStack plan.");
+    disclaimer.style.marginTop = "12px";
+    planPane.appendChild(disclaimer);
 
     var mapPane = el("div", "map-pane");
     mapPane.hidden = true;
@@ -778,6 +795,57 @@
       sec.appendChild(mdBlock(s.data, "No data returned."));
       container.appendChild(sec);
     });
+
+    var note = el("p", "cred-hint", "Note: Flight fares, budgets, and route distances are planning estimates and not live booking quotes.");
+    note.style.marginTop = "12px";
+    container.appendChild(note);
+  }
+
+  function buildIcsCalendar(result, allStops) {
+    function pad2(n) { return n < 10 ? "0" + n : String(n); }
+    function fmtDate(d) {
+      return d.getUTCFullYear() + pad2(d.getUTCMonth() + 1) + pad2(d.getUTCDate());
+    }
+    function escIcs(s) {
+      return String(s || "").replace(/\\/g, "\\\\").replace(/,/g, "\\,").replace(/;/g, "\\;").replace(/\n/g, "\\n");
+    }
+
+    var startBase = new Date();
+    startBase.setUTCDate(startBase.getUTCDate() + 1);
+    var byDay = {};
+    (allStops || []).forEach(function (st) {
+      var d = Math.max(1, Number(st.day) || 1);
+      if (!byDay[d]) byDay[d] = [];
+      byDay[d].push(st);
+    });
+
+    var days = Object.keys(byDay).map(Number).sort(function (a, b) { return a - b; });
+    if (!days.length) days = [1];
+
+    var lines = [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//TravelAI//Itinerary Export//EN"
+    ];
+    days.forEach(function (dayNum) {
+      var evStart = new Date(startBase.getTime() + (dayNum - 1) * 86400000);
+      var evEnd = new Date(evStart.getTime() + 86400000);
+      var stops = byDay[dayNum] || [];
+      var summary = "TravelAI Day " + dayNum + (stops.length ? ": " + stops.slice(0, 3).map(function (s) { return s.name; }).join(", ") : "");
+      var desc = stops.length
+        ? stops.map(function (s, i) { return (i + 1) + ". " + s.name + (s.category ? " (" + s.category + ")" : ""); }).join("\n")
+        : (result.__query || "TravelAI Trip Plan");
+
+      lines.push("BEGIN:VEVENT");
+      lines.push("UID:travelai-day-" + dayNum + "-" + Date.now() + "@travelai");
+      lines.push("DTSTART;VALUE=DATE:" + fmtDate(evStart));
+      lines.push("DTEND;VALUE=DATE:" + fmtDate(evEnd));
+      lines.push("SUMMARY:" + escIcs(summary));
+      lines.push("DESCRIPTION:" + escIcs(desc));
+      lines.push("END:VEVENT");
+    });
+    lines.push("END:VCALENDAR");
+    return lines.join("\r\n");
   }
 
   function renderError(message, kind) {
@@ -853,16 +921,32 @@
 
     var started = Date.now();
     var currentPhase = -1;
+    var streamOverride = false;
+    var doneNodes = [];
+    var NODE_LABELS = {
+      flight_agent: "Flights",
+      hotel_agent: "Hotels",
+      weather_agent: "Weather",
+      destination_guide: "Guide",
+      itinerary_agent: "Itinerary",
+      map_stops: "Map Stops",
+      final_agent: "Summary"
+    };
 
     function tick() {
       var elapsed = Date.now() - started;
 
       // creep towards 97% so the bar never claims to be finished early
       var ratio = Math.min(elapsed / ESTIMATED_MS, 0.97);
+      if (doneNodes.length) {
+        ratio = Math.max(ratio, Math.min(0.95, 0.15 + doneNodes.length * 0.12));
+      }
 
       fill.style.width = (ratio * 100).toFixed(1) + "%";
       pct.textContent = Math.round(ratio * 100) + "%";
       timer.textContent = Math.floor(elapsed / 1000) + "s";
+
+      if (streamOverride) return;
 
       var acc = 0;
       var index = PHASES.length - 1;
@@ -882,6 +966,16 @@
 
     return {
       node: wrap,
+      setStatus: function (msg) {
+        streamOverride = true;
+        label.textContent = msg;
+      },
+      markNode: function (nodeName) {
+        var name = NODE_LABELS[nodeName] || nodeName;
+        if (doneNodes.indexOf(name) === -1) doneNodes.push(name);
+        streamOverride = true;
+        label.textContent = "Completed: " + doneNodes.join(" · ") + "…";
+      },
       finish: function () {
         clearInterval(interval);
         fill.style.width = "100%";
@@ -920,7 +1014,53 @@
     var pipeline = renderPipeline();
     scrollToEnd(true);
 
-    fetch("/api/travel", {
+    var wokeTimer = setTimeout(function () {
+      pipeline.setStatus("Waking up server (free-tier cold start can take ~50s)…");
+    }, 4500);
+
+    function readSseStream(response) {
+      if (!response.body || !response.body.getReader) {
+        return response.json().then(function (d) { return d; });
+      }
+      var reader = response.body.getReader();
+      var decoder = new TextDecoder();
+      var buffer = "";
+      var finalPayload = null;
+
+      function pump() {
+        return reader.read().then(function (res) {
+          if (res.done) {
+            if (!finalPayload) {
+              throw new Error("Stream closed without a final result.");
+            }
+            return finalPayload;
+          }
+          buffer += decoder.decode(res.value, { stream: true });
+          var lines = buffer.split("\n");
+          buffer = lines.pop() || "";
+          for (var i = 0; i < lines.length; i++) {
+            var line = lines[i].trim();
+            if (line.indexOf("data:") !== 0) continue;
+            var jsonStr = line.slice(5).trim();
+            if (!jsonStr) continue;
+            var evt = JSON.parse(jsonStr);
+            if (evt.type === "node") {
+              pipeline.markNode(evt.node);
+            } else if (evt.type === "error") {
+              var streamErr = new Error(evt.error || "Request failed");
+              if (evt.status === 428) streamErr.__kind = "setup";
+              throw streamErr;
+            } else if (evt.type === "result") {
+              finalPayload = evt;
+            }
+          }
+          return pump();
+        });
+      }
+      return pump();
+    }
+
+    fetch("/api/travel/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message: message, thread_id: threadId })
@@ -930,17 +1070,21 @@
         throw e;
       })
       .then(function (response) {
-        return response.json()
-          .catch(function () { throw new Error("Server returned a non-JSON response (HTTP " + response.status + ")"); })
-          .then(function (data) {
-            if (!response.ok || data.success === false) {
-              var err = new Error(data.error || ("Request failed with HTTP " + response.status));
-              // 428 Precondition Required = a credential is missing.
-              if (response.status === 428) err.__kind = "setup";
-              throw err;
-            }
-            return data;
-          });
+        clearTimeout(wokeTimer);
+        var contentType = response.headers.get("content-type") || "";
+        if (!response.ok || contentType.indexOf("text/event-stream") === -1) {
+          return response.json()
+            .catch(function () { throw new Error("Server returned HTTP " + response.status); })
+            .then(function (data) {
+              if (!response.ok || data.success === false) {
+                var err = new Error(data.error || ("Request failed with HTTP " + response.status));
+                if (response.status === 428) err.__kind = "setup";
+                throw err;
+              }
+              return data;
+            });
+        }
+        return readSseStream(response);
       })
       .then(function (data) {
         pipeline.finish();
@@ -961,6 +1105,7 @@
         scrollToEnd(true);
       })
       .catch(function (err) {
+        clearTimeout(wokeTimer);
         pipeline.finish();
         if (pipeline.node.parentNode) pipeline.node.remove();
         renderError(err.message || String(err), err.__kind || "server");

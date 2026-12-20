@@ -20,7 +20,6 @@ from src.rl.bandit import (  # noqa: E402
     compute_auto_reward,
     extract_context_features,
     record_auto_feedback,
-    record_user_feedback,
 )
 
 
@@ -152,3 +151,18 @@ def test_destination_guide_node_records_rl_arm_and_feedback_api():
         stats = client.get("/api/rl/stats")
         assert stats.status_code == 200
         assert stats.json()["total_pulls"] == 1
+
+
+def test_bandit_db_ignores_user_session_database_url():
+    from src.config import settings
+    from src.config.session import use_credentials
+
+    with patch.object(settings, "DATABASE_URL", "postgresql://server:pw@db:5432/serverdb"), patch(
+        "src.clients.checkpointer.get_connection", return_value="SERVER_CONN"
+    ) as mock_conn, use_credentials({"database_url": "postgresql://attacker:pw@evil/userdb"}):
+        conn = bandit_mod._get_db_connection()
+
+    assert conn == "SERVER_CONN"
+    mock_conn.assert_called_once()
+    assert "serverdb" in mock_conn.call_args[0][0]
+    assert "evil" not in mock_conn.call_args[0][0]

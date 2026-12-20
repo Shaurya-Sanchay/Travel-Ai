@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from src.clients.llm import get_llm
 from src.config import settings
-from src.geo.geocode import geocode_place, get_cached_place
+from src.geo.geocode import geocode_within_destination, get_cached_place, haversine_km
 from src.utils.async_utils import bump_llm_calls, truncate
 
 if TYPE_CHECKING:
@@ -151,6 +151,44 @@ def extract_stops(itinerary: str, user_query: str = "") -> list[dict]:
     return cleaned
 
 
+def order_day_stops_by_proximity(map_points: list[dict]) -> list[dict]:
+    """
+    Order stops within each day using nearest-neighbor haversine routing and
+    annotate each stop with `leg_km` from the preceding stop on that day.
+    """
+
+    by_day: dict[int, list[dict]] = {}
+    for pt in map_points:
+        by_day.setdefault(int(pt.get("day", 1)), []).append(dict(pt))
+
+    ordered: list[dict] = []
+    for day in sorted(by_day):
+        remaining = by_day[day]
+        current = remaining.pop(0)
+        current["leg_km"] = 0.0
+        ordered.append(current)
+
+        while remaining:
+            nearest_idx = min(
+                range(len(remaining)),
+                key=lambda i: haversine_km(
+                    current["lat"],
+                    current["lng"],
+                    remaining[i]["lat"],
+                    remaining[i]["lng"],
+                ),
+            )
+            nxt = remaining.pop(nearest_idx)
+            nxt["leg_km"] = round(
+                haversine_km(current["lat"], current["lng"], nxt["lat"], nxt["lng"]),
+                2,
+            )
+            ordered.append(nxt)
+            current = nxt
+
+    return ordered
+
+
 def geocode_stops(
     stops: list[dict],
     destination: Optional[str] = None,
@@ -165,7 +203,7 @@ def geocode_stops(
 
     map_points: list[dict] = []
     pending_stops: list[dict] = []
-    lookup = get_cached_place if cache_only else geocode_place
+    lookup = get_cached_place if cache_only else geocode_within_destination
 
     for stop in stops:
         bias_city = stop.get("city") or destination
@@ -194,7 +232,7 @@ def geocode_stops(
             }
         )
 
-    return map_points, pending_stops
+    return order_day_stops_by_proximity(map_points), pending_stops
 
 
 def _extract_destination(user_query: str) -> Optional[str]:

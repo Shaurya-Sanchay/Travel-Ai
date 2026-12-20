@@ -27,7 +27,7 @@ class TravelState(TypedDict):
     extracted_stops_count: int
     is_followup: bool
     timings_ms: Annotated[dict[str, int], _merge_timings]
-    llm_calls: int
+    llm_calls: Annotated[int, operator.add]
     weather_results: str
 
 

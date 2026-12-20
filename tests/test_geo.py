@@ -124,13 +124,14 @@ _ensure_optional_stubs()
 
 import requests  # noqa: E402
 import pytest  # noqa: E402
-from src.geo.geocode import _build_query, geocode_place  # noqa: E402
+from src.geo.geocode import _build_query, geocode_place, geocode_within_destination  # noqa: E402
 from src.geo.stops import (  # noqa: E402
     ItineraryStop,
     ItineraryStops,
     extract_stops,
     geocode_stops,
     map_stops_node,
+    order_day_stops_by_proximity,
 )
 
 
@@ -198,6 +199,36 @@ def test_geocode_place_falls_back_to_photon():
     }
 
 
+def test_geocode_place_falls_back_to_arcgis():
+    empty_list = MagicMock()
+    empty_list.json.return_value = []
+    empty_list.raise_for_status.return_value = None
+
+    empty_photon = MagicMock()
+    empty_photon.json.return_value = {"features": []}
+    empty_photon.raise_for_status.return_value = None
+
+    arcgis_hit = MagicMock()
+    arcgis_hit.json.return_value = {
+        "candidates": [
+            {"address": "Colosseum, Rome", "location": {"x": 12.4922, "y": 41.8902}}
+        ]
+    }
+    arcgis_hit.raise_for_status.return_value = None
+
+    with patch("src.geo.geocode._throttle_nominatim"), patch(
+        "src.geo.geocode.requests.get", side_effect=[empty_list, empty_photon, arcgis_hit]
+    ):
+        result = geocode_place("Colosseum", destination="Rome")
+
+    assert result == {
+        "lat": 41.8902,
+        "lng": 12.4922,
+        "display_name": "Colosseum, Rome",
+        "provider": "arcgis",
+    }
+
+
 def test_geocode_place_returns_none_on_network_failure():
     with patch("src.geo.geocode._throttle_nominatim"), patch(
         "src.geo.geocode.requests.get", side_effect=requests.Timeout("timed out")
@@ -255,11 +286,11 @@ def test_map_stops_node_populates_map_points_and_bumps_llm_calls():
     with patch("src.geo.stops.settings.MAP_LAZY_GEOCODE", False), patch(
         "src.geo.stops._extract_destination", return_value="Paris"
     ), patch("src.geo.stops.extract_stops", return_value=fake_stops), patch(
-        "src.geo.stops.geocode_place", side_effect=fake_geocode
+        "src.geo.stops.geocode_within_destination", side_effect=fake_geocode
     ):
         update = map_stops_node(state)
 
-    assert update["llm_calls"] == 4
+    assert update["llm_calls"] == 1
     assert "messages" not in update
     assert update["pending_stops"] == []
     assert update["map_points"] == [
@@ -271,8 +302,33 @@ def test_map_stops_node_populates_map_points_and_bumps_llm_calls():
             "lng": 2.3376,
             "display_name": "Louvre Museum, Paris",
             "provider": "nominatim",
+            "leg_km": 0.0,
         }
     ]
+
+
+def test_geocode_within_destination_rejects_far_outlier_and_orders_route():
+    def fake_cached(query):
+        if query == "Kathmandu":
+            return {"lat": 27.7172, "lng": 85.3240, "display_name": "Kathmandu", "provider": "nominatim"}
+        if "Wrong Continent" in query:
+            return {"lat": 40.7128, "lng": -74.0060, "display_name": "New York", "provider": "photon"}
+        return {"lat": 27.7149, "lng": 85.2903, "display_name": "Swayambhunath, Kathmandu", "provider": "nominatim"}
+
+    with patch("src.geo.geocode._geocode_query_cached", side_effect=fake_cached):
+        rejected = geocode_within_destination("Wrong Continent", destination="Kathmandu", max_radius_km=50.0)
+        accepted = geocode_within_destination("Swayambhunath", destination="Kathmandu", max_radius_km=50.0)
+
+    assert rejected is None
+    assert accepted is not None and accepted["display_name"].startswith("Swayambhunath")
+
+    ordered = order_day_stops_by_proximity([
+        {"day": 1, "name": "Start", "lat": 27.7172, "lng": 85.3240},
+        {"day": 1, "name": "Far", "lat": 27.7500, "lng": 85.3600},
+        {"day": 1, "name": "Near", "lat": 27.7180, "lng": 85.3250},
+    ])
+    assert [s["name"] for s in ordered] == ["Start", "Near", "Far"]
+    assert ordered[1]["leg_km"] < ordered[2]["leg_km"]
 
 
 def test_map_stops_node_lazy_mode_defers_uncached_stops():
@@ -295,7 +351,7 @@ def test_map_stops_node_lazy_mode_defers_uncached_stops():
         "src.geo.stops._extract_destination", return_value="Paris"
     ), patch("src.geo.stops.extract_stops", return_value=fake_stops), patch(
         "src.geo.stops.get_cached_place", side_effect=fake_cache_lookup
-    ), patch("src.geo.stops.geocode_place") as mock_http_geo:
+    ), patch("src.geo.stops.geocode_within_destination") as mock_http_geo:
         update = map_stops_node(state)
 
     mock_http_geo.assert_not_called()
@@ -308,7 +364,7 @@ def test_map_stops_node_lazy_mode_defers_uncached_stops():
 
 def test_geocode_stops_skips_unmatched():
     stops = [{"day": 1, "name": "Nowhere", "category": "other"}]
-    with patch("src.geo.stops.geocode_place", return_value=None):
+    with patch("src.geo.stops.geocode_within_destination", return_value=None):
         points, pending = geocode_stops(stops, destination="Paris", cache_only=False)
     assert points == []
     assert pending == []

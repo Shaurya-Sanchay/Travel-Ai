@@ -251,13 +251,18 @@ _decisions: dict[str, dict] = {}
 
 
 def _get_db_connection():
-    from src.clients.checkpointer import get_connection
-    from src.config.session import resolve_database_url
+    """
+    Always persist contextual bandit state to the server's configured DATABASE_URL,
+    never to a caller-supplied per-session DATABASE_URL.
+    """
 
-    db_url = resolve_database_url()
+    from src.clients.checkpointer import get_connection
+    from src.config import settings
+
+    db_url = (settings.DATABASE_URL or "").strip()
     if not db_url:
         return None
-    return get_connection(db_url)
+    return get_connection(settings.normalize_database_url(db_url))
 
 
 def _ensure_tables(conn) -> None:

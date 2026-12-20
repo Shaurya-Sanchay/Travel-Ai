@@ -46,6 +46,8 @@ OPENWEATHER_API_KEY = os.getenv("OPENWEATHER_API_KEY")
 #   GET https://api.groq.com/openai/v1/models
 # if this ever starts returning model_not_found again.
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
+GROQ_FALLBACK_MODEL = os.getenv("GROQ_FALLBACK_MODEL", "qwen/qwen3.8-27b")
+MAX_USER_MESSAGE_CHARS = int(os.getenv("MAX_USER_MESSAGE_CHARS", "1500"))
 
 
 # =========================
@@ -101,8 +103,13 @@ NOMINATIM_URL = os.getenv(
     "https://nominatim.openstreetmap.org/search",
 )
 PHOTON_URL = os.getenv("PHOTON_URL", "https://photon.komoot.io/api/")
+ARCGIS_GEOCODE_URL = os.getenv(
+    "ARCGIS_GEOCODE_URL",
+    "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates",
+)
 GEOCODE_RATE_LIMIT_REQUESTS = int(os.getenv("GEOCODE_RATE_LIMIT_REQUESTS", "30"))
 GEOCODE_RATE_LIMIT_WINDOW_SECONDS = int(os.getenv("GEOCODE_RATE_LIMIT_WINDOW_SECONDS", "60"))
+GEOCODE_MAX_RADIUS_KM = float(os.getenv("GEOCODE_MAX_RADIUS_KM", "50.0"))
 MAP_LAZY_GEOCODE = os.getenv("MAP_LAZY_GEOCODE", "true").lower() not in ("false", "0", "no")
 FEEDBACK_RATE_LIMIT_REQUESTS = int(os.getenv("FEEDBACK_RATE_LIMIT_REQUESTS", "20"))
 FEEDBACK_RATE_LIMIT_WINDOW_SECONDS = int(os.getenv("FEEDBACK_RATE_LIMIT_WINDOW_SECONDS", "60"))
@@ -128,6 +135,9 @@ RAG_ENABLE_RERANKER = (
 )
 RAG_ENABLE_TAVILY_FALLBACK = (
     os.getenv("RAG_ENABLE_TAVILY_FALLBACK", "true").lower() not in ("false", "0", "no")
+)
+RAG_ENABLE_ONDEMAND_KB = (
+    os.getenv("RAG_ENABLE_ONDEMAND_KB", "true").lower() not in ("false", "0", "no")
 )
 WARMUP_ON_STARTUP = (
     os.getenv("WARMUP_ON_STARTUP", "true").lower() not in ("false", "0", "no")

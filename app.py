@@ -1,7 +1,9 @@
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
+import json
 import os
 from pathlib import Path
+import queue
 import threading
 import time
 import traceback
@@ -9,7 +11,7 @@ import uvicorn
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
@@ -36,8 +38,8 @@ from src.config.settings import (
     CORS_ORIGINS,
     WARMUP_ON_STARTUP,
 )
-from src.geo.geocode import geocode_place
-from src.graph.runner import run_travel_agent
+from src.geo.geocode import geocode_within_destination
+from src.graph.runner import run_travel_agent, stream_travel_agent
 from src.rag.retriever import warmup_rag
 from src.rl.bandit import get_bandit, record_user_feedback
 
@@ -211,6 +213,30 @@ async def reset_config(request: Request):
 # Planning
 # =========================
 
+def _is_rate_limit_error(error: Exception) -> bool:
+    msg = str(error).lower()
+    return "429" in msg or "rate_limit" in msg or "rate limit" in msg or "quota" in msg
+
+
+def _travel_error_response(error: Exception) -> JSONResponse:
+    if isinstance(error, MissingCredentialsError):
+        return JSONResponse(
+            status_code=428,
+            content={"success": False, "error": str(error), "missing": error.missing},
+        )
+    if _is_rate_limit_error(error):
+        return JSONResponse(
+            status_code=429,
+            content={
+                "success": False,
+                "error": "AI rate limit reached on the free Groq tier. Please wait ~30 seconds and try again.",
+            },
+        )
+    print("ERROR:", error)
+    traceback.print_exc()
+    return JSONResponse(status_code=500, content={"success": False, "error": str(error)})
+
+
 @app.post("/api/travel")
 async def travel_planner(request: Request, request_data: TravelRequest):
     credentials = get_credentials_for(_session_id(request))
@@ -221,10 +247,15 @@ async def travel_planner(request: Request, request_data: TravelRequest):
         if not user_message:
             return JSONResponse(
                 status_code=400,
+                content={"success": False, "error": "Message cannot be empty."},
+            )
+        if len(user_message) > settings.MAX_USER_MESSAGE_CHARS:
+            return JSONResponse(
+                status_code=400,
                 content={
                     "success": False,
-                    "error": "Message cannot be empty."
-                }
+                    "error": f"Message too long (max {settings.MAX_USER_MESSAGE_CHARS} characters).",
+                },
             )
 
         with use_credentials(credentials):
@@ -253,28 +284,81 @@ async def travel_planner(request: Request, request_data: TravelRequest):
             }
         )
 
-    except MissingCredentialsError as e:
-        # The frontend turns this into a prompt to open Settings.
-        return JSONResponse(
-            status_code=428,
-            content={
-                "success": False,
-                "error": str(e),
-                "missing": e.missing,
-            }
-        )
-
     except Exception as e:
-        print("ERROR:", e)
-        traceback.print_exc()
+        return _travel_error_response(e)
 
+
+@app.post("/api/travel/stream")
+async def travel_planner_stream(request: Request, request_data: TravelRequest):
+    """Stream per-node progress events (SSE) followed by the final plan payload."""
+
+    credentials = get_credentials_for(_session_id(request))
+    user_message = request_data.message.strip()
+
+    if not user_message:
         return JSONResponse(
-            status_code=500,
+            status_code=400,
+            content={"success": False, "error": "Message cannot be empty."},
+        )
+    if len(user_message) > settings.MAX_USER_MESSAGE_CHARS:
+        return JSONResponse(
+            status_code=400,
             content={
                 "success": False,
-                "error": str(e)
-            }
+                "error": f"Message too long (max {settings.MAX_USER_MESSAGE_CHARS} characters).",
+            },
         )
+
+    def event_stream():
+        events: queue.Queue = queue.Queue()
+
+        def worker():
+            try:
+                with use_credentials(credentials):
+                    for event_type, payload in stream_travel_agent(
+                        user_input=user_message,
+                        thread_id=request_data.thread_id,
+                        use_rag=request_data.use_rag,
+                    ):
+                        if event_type == "result":
+                            body = {"type": "result", "success": True, **payload}
+                        else:
+                            body = {"type": event_type, **payload}
+                        events.put(body)
+            except MissingCredentialsError as err:
+                events.put(
+                    {
+                        "type": "error",
+                        "status": 428,
+                        "success": False,
+                        "error": str(err),
+                        "missing": err.missing,
+                    }
+                )
+            except Exception as err:
+                status_code = 429 if _is_rate_limit_error(err) else 500
+                msg = (
+                    "AI rate limit reached on the free Groq tier. Please wait ~30 seconds and try again."
+                    if status_code == 429
+                    else str(err)
+                )
+                events.put({"type": "error", "status": status_code, "success": False, "error": msg})
+            finally:
+                events.put(None)
+
+        threading.Thread(target=worker, name="travel-sse-worker", daemon=True).start()
+
+        while True:
+            item = events.get()
+            if item is None:
+                break
+            yield f"data: {json.dumps(item, default=str)}\n\n"
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 
@@ -358,7 +442,7 @@ async def geocode_endpoint(request: Request, q: str = "", destination: str | Non
             },
         )
 
-    hit = geocode_place(query, destination=destination)
+    hit = geocode_within_destination(query, destination=destination)
     return JSONResponse(
         content={
             "success": True,

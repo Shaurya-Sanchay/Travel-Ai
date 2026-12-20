@@ -11,7 +11,9 @@ from src.graph.state import initial_state
 from src.rl.bandit import record_auto_feedback
 
 _NEW_TRIP_RE = re.compile(
-    r"\b(?:plan\b.*\btrip\b|new trip|trip to|vacation in|holiday in|travel to|itinerary for)\b",
+    r"\b(?:now\s+plan\b|new\s+trip\b|plan\b.*\btrip\b|\btrip\s+to\b|\bvacation\s+(?:to|in)\b|"
+    r"\bholiday\s+(?:to|in)\b|\btravel\s+to\b|\bitinerary\s+for\b|"
+    r"(?:instead|actually)\s+(?:let'?s\s+)?(?:plan|go\s+to|visit)\b)",
     re.IGNORECASE,
 )
 
@@ -29,25 +31,17 @@ def is_followup_query(user_input: str, saved_state: dict) -> bool:
     return True
 
 
-def run_travel_agent(
+def _prepare_graph_run(
     user_input: str,
-    thread_id: str | None = None,
-    use_rag: bool = True,
-) -> dict:
-    # Check everything up front so the caller learns about every missing key
-    # at once, rather than one per failed attempt.
+    thread_id: str | None,
+    use_rag: bool,
+):
     require("GROQ_API_KEY", "DATABASE_URL")
 
-    if not thread_id:
-        thread_id = f"user_{uuid.uuid4().hex}"
-
-    config = {
-        "configurable": {
-            "thread_id": thread_id
-        }
-    }
-
+    resolved_thread_id = thread_id or f"user_{uuid.uuid4().hex}"
+    config = {"configurable": {"thread_id": resolved_thread_id}}
     graph = get_travel_graph()
+
     saved_state: dict = {}
     try:
         snapshot = graph.get_state(config)
@@ -68,8 +62,10 @@ def run_travel_agent(
     else:
         payload = initial_state(user_input, use_rag=use_rag)
 
-    result = graph.invoke(payload, config=config)
+    return graph, payload, config, resolved_thread_id, followup
 
+
+def _finalize_graph_result(result: dict, thread_id: str, followup: bool) -> dict:
     final_answer = result["messages"][-1].content
     map_points = result.get("map_points", [])
     pending_stops = result.get("pending_stops", [])
@@ -113,6 +109,45 @@ def run_travel_agent(
         "is_followup": followup,
         "llm_calls": result.get("llm_calls", 0),
     }
+
+
+def run_travel_agent(
+    user_input: str,
+    thread_id: str | None = None,
+    use_rag: bool = True,
+) -> dict:
+    graph, payload, config, resolved_thread_id, followup = _prepare_graph_run(
+        user_input=user_input,
+        thread_id=thread_id,
+        use_rag=use_rag,
+    )
+    result = graph.invoke(payload, config=config)
+    return _finalize_graph_result(result, resolved_thread_id, followup)
+
+
+def stream_travel_agent(
+    user_input: str,
+    thread_id: str | None = None,
+    use_rag: bool = True,
+):
+    """Yield `(event_type, payload)` updates for each LangGraph node and final result."""
+
+    graph, payload, config, resolved_thread_id, followup = _prepare_graph_run(
+        user_input=user_input,
+        thread_id=thread_id,
+        use_rag=use_rag,
+    )
+    yield ("meta", {"thread_id": resolved_thread_id, "is_followup": followup})
+
+    for chunk in graph.stream(payload, config=config, stream_mode="updates"):
+        if isinstance(chunk, dict):
+            for node_name in chunk:
+                if node_name and node_name != "prepare_research":
+                    yield ("node", {"node": node_name})
+
+    snapshot = graph.get_state(config)
+    final_state = dict(snapshot.values) if snapshot and getattr(snapshot, "values", None) else {}
+    yield ("result", _finalize_graph_result(final_state, resolved_thread_id, followup))
 
 
 if __name__ == "__main__":

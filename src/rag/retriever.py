@@ -22,7 +22,7 @@ from src.config.settings import (
     RAG_RERANK_MODEL,
     RAG_TOP_K,
 )
-from src.utils.async_utils import run_async
+from src.utils.async_utils import run_async, sanitize_untrusted_text
 
 logger = logging.getLogger(__name__)
 
@@ -128,7 +128,8 @@ def rewrite_guide_query(
 def _get_embedder(model_name: str):
     from fastembed import TextEmbedding
 
-    return TextEmbedding(model_name=model_name)
+    # threads=1 prevents ONNXRuntime from allocating multi-hundred-MB per-thread arenas.
+    return TextEmbedding(model_name=model_name, threads=1)
 
 
 @lru_cache(maxsize=2)
@@ -426,7 +427,7 @@ def format_citations(hits: list[dict]) -> tuple[str, list[dict]]:
         city = hit.get("city", "")
         section = hit.get("section", "")
         url = hit.get("url", "")
-        text = " ".join((hit.get("text") or "").split())[:500]
+        text = sanitize_untrusted_text(" ".join((hit.get("text") or "").split()), 500)
 
         if source == "tavily":
             label = f"Tavily Web Guide: {city}" if city else "Tavily Web Guide"
@@ -465,12 +466,42 @@ def _tavily_fallback(query: str, destination: Optional[str]) -> list[dict]:
             "city": destination or "",
             "section": "Web Travel Guide",
             "category": "overview",
-            "text": text[:2000],
+            "text": sanitize_untrusted_text(text, 2000),
             "source": "tavily",
             "url": "",
             "score": 1.0,
         }
     ]
+
+
+@lru_cache(maxsize=4)
+def _get_ondemand_city_index(destination_key: str) -> Optional[KnowledgeBaseIndex]:
+    """Fetch, chunk, and embed a single city from Wikivoyage on demand."""
+
+    try:
+        from src.rag.build_kb import chunk_wikivoyage_text, fetch_wikivoyage_article
+
+        text, url = fetch_wikivoyage_article(destination_key)
+        if not text:
+            return None
+        city_name = " ".join(destination_key.split()).title()
+        chunks = chunk_wikivoyage_text(city_name, text, url)[:80]
+        if not chunks:
+            return None
+
+        embedder = _get_embedder(RAG_EMBED_MODEL)
+        texts = [
+            f"{c['city']} {c['section']}: {c['text']}"
+            for c in chunks
+        ]
+        vecs = np.asarray(list(embedder.embed(texts, batch_size=16)), dtype=np.float32)
+        norms = np.linalg.norm(vecs, axis=1, keepdims=True)
+        norms[norms == 0] = 1.0
+        embeddings = (vecs / norms).astype(np.float32)
+        return KnowledgeBaseIndex(chunks=chunks, embeddings=embeddings, embed_model=RAG_EMBED_MODEL)
+    except Exception as error:
+        logger.debug("On-demand Wikivoyage indexing failed for %r: %s", destination_key, error)
+        return None
 
 
 def retrieve_destination_guide(
@@ -506,6 +537,22 @@ def retrieve_destination_guide(
             bm25_weight=bm25_weight,
             dense_weight=dense_weight,
         )
+        if (
+            settings.RAG_ENABLE_ONDEMAND_KB
+            and not search_out["in_kb"]
+            and destination
+            and destination.strip()
+        ):
+            ondemand_idx = _get_ondemand_city_index(destination.strip())
+            if ondemand_idx is not None:
+                search_out = ondemand_idx.search(
+                    query=search_query,
+                    city=None,
+                    categories=categories or None,
+                    top_k=top_k,
+                    bm25_weight=bm25_weight,
+                    dense_weight=dense_weight,
+                )
         hits = search_out["results"]
         confidence = search_out["confidence"]
         reranked = search_out["reranked"]
