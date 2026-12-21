@@ -4,7 +4,13 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>TravelAI — Route &amp; Itinerary Planner</title>
-  <meta name="description" content="Plan flights, stays, weather, cited guide notes, and a day-by-day route map in one timetable." />
+  <meta name="description" content="Plan flights, stays, seasonal weather, cited guide notes, and a day-by-day route map in one timetable." />
+  <meta name="theme-color" content="#F1F2EE" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#0E1A20" media="(prefers-color-scheme: dark)" />
+  <meta property="og:title" content="TravelAI — Route and Itinerary Planner" />
+  <meta property="og:description" content="Plan flights, stays, seasonal weather, cited guide notes, and a day-by-day route map." />
+  <meta property="og:type" content="website" />
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
   <link
     rel="stylesheet"
     href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
@@ -14,7 +20,7 @@
   <link rel="stylesheet" href="/static/css/styles.css" />
 </head>
 <body>
-
+  <a class="skip-link" href="#fFrom">Skip to trip planner</a>
   <div class="layout">
     <main class="main">
 
@@ -23,13 +29,14 @@
           <span class="brand-mark" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="5" cy="17" r="2.5"/>
-              <circle cx="12" cy="7" r="2.5"/>
-              <circle cx="19" cy="14" r="2.5"/>
-              <path d="M7.1 15.5 10.2 9M14.1 8.8l3.1 3.3"/>
+              <circle cx="12" cy="8" r="2.5"/>
+              <circle cx="19" cy="13" r="2.5"/>
+              <path d="M7.1 15.5 10.2 9.8M14.1 9.4l3.1 2.4"/>
             </svg>
           </span>
-          <span class="brand-text">
+          <span class="brand-wordmark">
             <strong>TravelAI</strong>
+            <span class="brand-line" aria-hidden="true"></span>
           </span>
         </a>
 
@@ -86,7 +93,7 @@
         <section class="hero" id="hero">
           <div class="hero-top">
             <div class="hero-copy">
-              <h2>Tell us the trip.<br />We&rsquo;ll map the route.</h2>
+              <h1>Tell us the trip.<br />We&rsquo;ll map the route.</h1>
               <p class="hero-sub">
                 Get flights, stays, weather checks, cited local notes, and a day-by-day route map built from one request.
               </p>

@@ -62,8 +62,12 @@
         b = parseInt(m[3], 10);
       }
     }
-    var lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-    return lum > 0.55 ? "#16232B" : "#ffffff";
+    function lin(c) {
+      var v = c / 255;
+      return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    }
+    var lum = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+    return lum > 0.179 ? "#16232B" : "#ffffff";
   }
 
   function colorForDay(day) {

@@ -593,8 +593,9 @@
     if (citations.length) metaParts.push(citations.length + " sources");
     if (result.llm_calls) metaParts.push(result.llm_calls + " LLM calls");
 
+    var titleTag = document.querySelector(".card") ? "h2" : "h1";
     var titleBox = el("div", "card-title");
-    titleBox.appendChild(el("strong", null, "Itinerary summary"));
+    titleBox.appendChild(el(titleTag, "card-heading", "Itinerary summary"));
     titleBox.appendChild(el("small", null, metaParts.length ? metaParts.join(", ") : "Plan ready"));
     head.appendChild(titleBox);
 
