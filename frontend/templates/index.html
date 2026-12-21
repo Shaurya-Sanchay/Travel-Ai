@@ -11,18 +11,22 @@
   <meta property="og:description" content="Plan flights, stays, seasonal weather, cited guide notes, and a day-by-day route map." />
   <meta property="og:type" content="website" />
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&display=swap" rel="stylesheet" />
   <link
     rel="stylesheet"
     href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
     integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
     crossorigin=""
   />
-  <link rel="stylesheet" href="/static/css/styles.css" />
+  <link rel="stylesheet" href="/static/css/styles.css?v=3" />
 </head>
 <body>
-  <a class="skip-link" href="#fFrom">Skip to trip planner</a>
+  <a class="skip-link" href="#mainContent">Skip to planner</a>
+
   <div class="layout">
-    <main class="main">
+    <main class="main" id="mainContent">
 
       <header class="topbar">
         <a class="brand" href="/">
@@ -36,7 +40,6 @@
           </span>
           <span class="brand-wordmark">
             <strong>TravelAI</strong>
-            <span class="brand-line" aria-hidden="true"></span>
           </span>
         </a>
 
@@ -46,7 +49,7 @@
             <span class="status-text">Connecting to server</span>
           </button>
 
-          <button class="btn btn-soft btn-sm" id="newTripBtn" type="button">
+          <button class="btn btn-ghost btn-sm" id="newTripBtn" type="button">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
             <span class="btn-label">New trip</span>
           </button>
@@ -95,120 +98,139 @@
             <div class="hero-copy">
               <h1>Tell us the trip.<br />We&rsquo;ll map the route.</h1>
               <p class="hero-sub">
-                Get flights, stays, weather checks, cited local notes, and a day-by-day route map built from one request.
+                One request: flights, stays, weather, cited notes, and a day-by-day route map.
               </p>
             </div>
 
             <div class="hero-art" aria-hidden="true">
-              <svg class="hero-route-svg" viewBox="0 0 360 132" fill="none">
-                <path class="route-grid-line" d="M12 110 H348" />
-                <path class="route-path" d="M24 92 C66 90, 82 40, 128 46 C168 51, 184 86, 224 72 C264 58, 286 24, 334 32" />
+              <svg class="hero-route-svg" viewBox="0 0 360 124" fill="none">
+                <path class="route-grid-line" d="M12 102 H348" />
+                <path class="route-path" d="M24 84 C66 82, 82 34, 128 40 C168 45, 184 78, 224 64 C264 50, 286 20, 334 26" />
                 <g class="route-stops">
-                  <circle class="route-dot dot-1" cx="24" cy="92" r="6" />
-                  <circle class="route-dot dot-2" cx="128" cy="46" r="6" />
-                  <circle class="route-dot dot-3" cx="224" cy="72" r="6" />
-                  <circle class="route-dot dot-4" cx="334" cy="32" r="7" />
+                  <circle class="route-dot dot-1" cx="24" cy="84" r="6" />
+                  <circle class="route-dot dot-2" cx="128" cy="40" r="6" />
+                  <circle class="route-dot dot-3" cx="224" cy="64" r="6" />
+                  <circle class="route-dot dot-4" cx="334" cy="26" r="7" />
                 </g>
                 <g class="route-labels">
-                  <text x="24" y="124">Day 1</text>
-                  <text x="128" y="124" text-anchor="middle">Day 2</text>
-                  <text x="224" y="124" text-anchor="middle">Day 3</text>
-                  <text x="334" y="124" text-anchor="end">Day 4</text>
+                  <text x="24" y="116">Day 1</text>
+                  <text x="128" y="116" text-anchor="middle">Day 2</text>
+                  <text x="224" y="116" text-anchor="middle">Day 3</text>
+                  <text x="334" y="116" text-anchor="end">Day 4</text>
                 </g>
               </svg>
             </div>
           </div>
 
-          <div class="suggestions" id="suggestions" aria-label="Sample routes">
-            <button class="suggestion" type="button" data-prompt="Plan a 7 day Japan trip from Dhaka in April with a mid-range budget, focused on food and temples.">
-              <strong class="suggestion-dest">Japan in April</strong>
-              <span class="suggestion-detail">7 days from Dhaka, food and temples, mid-range budget</span>
-            </button>
-            <button class="suggestion" type="button" data-prompt="I want a 5 day Paris trip in July from Delhi. Find flights, hotels near the centre and an itinerary under $2000.">
-              <strong class="suggestion-dest">Paris</strong>
-              <span class="suggestion-detail">5 days in July from Delhi, central stays under $2000</span>
-            </button>
-            <button class="suggestion" type="button" data-prompt="Plan a 4 day beach getaway to Bali from Singapore next month for two people, relaxed pace.">
-              <strong class="suggestion-dest">Bali</strong>
-              <span class="suggestion-detail">4 days from Singapore, two travellers, relaxed pace</span>
-            </button>
-            <button class="suggestion" type="button" data-prompt="Plan a 10 day Europe rail trip from London covering Amsterdam, Berlin and Prague on a backpacker budget.">
-              <strong class="suggestion-dest">Europe by rail</strong>
-              <span class="suggestion-detail">10 days from London across Amsterdam, Berlin, and Prague</span>
-            </button>
+          <div id="landingPlannerHost">
+            <div class="planner-panel" id="plannerPanel">
+              <div class="mode-bar">
+                <div class="mode-toggle" role="group" aria-label="Trip input mode">
+                  <button type="button" class="mode-btn is-active" id="modeFieldsBtn" aria-pressed="true">Use fields</button>
+                  <button type="button" class="mode-btn" id="modeDescribeBtn" aria-pressed="false">Describe it</button>
+                </div>
+              </div>
+
+              <div class="builder" id="builder">
+                <div class="builder-grid">
+                  <label class="field">
+                    <span>From</span>
+                    <input type="text" id="fFrom" placeholder="Dhaka" autocomplete="off" />
+                  </label>
+                  <label class="field">
+                    <span>To</span>
+                    <input type="text" id="fTo" placeholder="Tokyo" autocomplete="off" />
+                  </label>
+                  <label class="field">
+                    <span>Dates</span>
+                    <input type="date" id="fDate" />
+                  </label>
+                  <label class="field">
+                    <span>Days</span>
+                    <input type="number" id="fDays" min="1" max="60" placeholder="7" />
+                  </label>
+                  <label class="field">
+                    <span>People</span>
+                    <input type="number" id="fPeople" min="1" max="20" placeholder="2" />
+                  </label>
+                  <label class="field">
+                    <span>Budget</span>
+                    <input type="text" id="fBudget" placeholder="$2000" autocomplete="off" />
+                  </label>
+                </div>
+
+                <div class="builder-meta-row">
+                  <div class="builder-interests">
+                    <span class="field-span">Interests</span>
+                    <div class="chips" id="interestChips">
+                      <button class="chip" type="button" data-value="food">Food</button>
+                      <button class="chip" type="button" data-value="history">History</button>
+                      <button class="chip" type="button" data-value="nature">Nature</button>
+                      <button class="chip" type="button" data-value="nightlife">Nightlife</button>
+                      <button class="chip" type="button" data-value="shopping">Shopping</button>
+                      <button class="chip" type="button" data-value="adventure">Adventure</button>
+                      <button class="chip" type="button" data-value="relaxation">Relaxation</button>
+                    </div>
+                  </div>
+                  <div class="builder-foot">
+                    <button class="btn btn-ghost btn-sm" type="button" id="builderClear">Clear fields</button>
+                    <button class="btn btn-primary send-btn" type="button" id="fieldsSendBtn">
+                      <span class="btn-label">Plan my trip</span>
+                      <span class="spinner" aria-hidden="true"></span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <form class="composer" id="composer" autocomplete="off" hidden>
+                <textarea id="input" rows="2" placeholder="Describe your destination, dates, travellers, budget, and interests..." aria-label="Describe your trip"></textarea>
+                <button type="submit" class="btn btn-primary send-btn" id="sendBtn">
+                  <span class="btn-label">Plan my trip</span>
+                  <span class="spinner" aria-hidden="true"></span>
+                </button>
+              </form>
+            </div>
+          </div>
+
+          <div class="examples-block">
+            <h2 class="examples-title">Start from an example</h2>
+            <div class="suggestions" id="suggestions" aria-label="Example trips">
+              <button class="suggestion" type="button" data-prompt="Plan a 7 day Japan trip from Dhaka in April with a mid-range budget, focused on food and temples.">
+                <img class="suggestion-thumb" src="/static/img/example-japan.jpg" alt="Kiyomizu-dera temple in Kyoto, Japan" width="56" height="56" />
+                <strong class="suggestion-dest">Japan</strong>
+                <span class="suggestion-detail">7 days from Dhaka in April, food and temples</span>
+              </button>
+              <button class="suggestion" type="button" data-prompt="I want a 5 day Paris trip in July from Delhi. Find flights, hotels near the centre and an itinerary under $2000.">
+                <img class="suggestion-thumb" src="/static/img/example-paris.jpg" alt="Paris skyline with the Eiffel Tower and Seine bridges" width="56" height="56" />
+                <strong class="suggestion-dest">Paris</strong>
+                <span class="suggestion-detail">5 days in July from Delhi, central stays under $2000</span>
+              </button>
+              <button class="suggestion" type="button" data-prompt="Plan a 4 day beach getaway to Bali from Singapore next month for two people, relaxed pace.">
+                <img class="suggestion-thumb" src="/static/img/example-bali.jpg" alt="Coastal sea temple at Tanah Lot in Bali" width="56" height="56" />
+                <strong class="suggestion-dest">Bali</strong>
+                <span class="suggestion-detail">4 days from Singapore, two travellers, relaxed pace</span>
+              </button>
+              <button class="suggestion" type="button" data-prompt="Plan a 10 day Europe rail trip from London covering Amsterdam, Berlin and Prague on a backpacker budget.">
+                <img class="suggestion-thumb" src="/static/img/example-europe.jpg" alt="Charles Bridge and Prague Castle at sunrise" width="56" height="56" />
+                <strong class="suggestion-dest">Europe by rail</strong>
+                <span class="suggestion-detail">10 days from London across Amsterdam, Berlin, and Prague</span>
+              </button>
+            </div>
           </div>
         </section>
 
         <div class="messages" id="messages"></div>
       </div>
 
-      <!-- ---------- builder + composer ---------- -->
+      <!-- ---------- bottom dock (for active conversations + footer) ---------- -->
       <div class="composer-wrap">
-        <div class="builder" id="builder">
-          <div class="builder-grid">
-            <label class="field">
-              <span>From</span>
-              <input type="text" id="fFrom" placeholder="Dhaka" autocomplete="off" />
-            </label>
-            <label class="field">
-              <span>To</span>
-              <input type="text" id="fTo" placeholder="Tokyo" autocomplete="off" />
-            </label>
-            <label class="field">
-              <span>Dates</span>
-              <input type="date" id="fDate" />
-            </label>
-            <label class="field field-sm">
-              <span>Days</span>
-              <input type="number" id="fDays" min="1" max="60" placeholder="7" />
-            </label>
-            <label class="field field-sm">
-              <span>Travellers</span>
-              <input type="number" id="fPeople" min="1" max="20" placeholder="2" />
-            </label>
-            <label class="field">
-              <span>Budget</span>
-              <input type="text" id="fBudget" placeholder="$2000" autocomplete="off" />
-            </label>
-          </div>
-          <div class="builder-meta-row">
-            <div class="builder-interests">
-              <span class="field-span">Interests</span>
-              <div class="chips" id="interestChips">
-                <button class="chip" type="button" data-value="food">Food</button>
-                <button class="chip" type="button" data-value="history">History</button>
-                <button class="chip" type="button" data-value="nature">Nature</button>
-                <button class="chip" type="button" data-value="nightlife">Nightlife</button>
-                <button class="chip" type="button" data-value="shopping">Shopping</button>
-                <button class="chip" type="button" data-value="adventure">Adventure</button>
-                <button class="chip" type="button" data-value="relaxation">Relaxation</button>
-              </div>
-            </div>
-            <div class="builder-foot">
-              <button class="btn btn-ghost btn-xs" type="button" id="builderClear">Clear fields</button>
-              <button class="btn btn-soft btn-xs" type="button" id="builderApply">Fill description</button>
-            </div>
-          </div>
-        </div>
-
-        <div class="composer-box">
-          <div class="composer-label-row">
-            <label class="composer-label" for="input">Or describe it in your own words</label>
-            <button type="button" class="builder-toggle-link" id="builderToggle" hidden aria-expanded="false">Show trip fields</button>
-          </div>
-          <form class="composer" id="composer" autocomplete="off">
-            <textarea id="input" rows="1" placeholder="Plan a 7 day trip to Tokyo from Dhaka in April, mid-range budget" aria-label="Or describe it in your own words"></textarea>
-            <button type="submit" class="btn btn-primary send-btn" id="sendBtn">
-              <span class="btn-label">Plan my trip</span>
-              <span class="spinner" aria-hidden="true"></span>
-            </button>
-          </form>
-        </div>
+        <div id="chatPlannerHost"></div>
 
         <footer class="composer-attribution">
           <span>
             Guides from <a href="https://en.wikivoyage.org/" target="_blank" rel="noopener">Wikivoyage</a> (<a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>),
-            map data &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors.
+            map data &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors,
+            photos via <a href="https://commons.wikimedia.org/" target="_blank" rel="noopener">Wikimedia Commons</a> (Martin Falbisoner, Yann Caradec, Grayswoodsurrey, Moyan Brenn).
           </span>
           <button type="button" class="footer-link" id="underHoodBtn">Under the hood</button>
         </footer>
@@ -268,7 +290,7 @@
     integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
     crossorigin=""
   ></script>
-  <script src="/static/js/map.js"></script>
-  <script src="/static/js/app.js"></script>
+  <script src="/static/js/map.js?v=3"></script>
+  <script src="/static/js/app.js?v=3"></script>
 </body>
 </html>

@@ -43,7 +43,15 @@
   var underHoodBody    = $("underHoodBody");
   var underHoodRefresh = $("underHoodRefresh");
 
-  var builderOpenInChat = false;
+  var plannerPanel       = $("plannerPanel");
+  var landingPlannerHost = $("landingPlannerHost");
+  var chatPlannerHost    = $("chatPlannerHost");
+  var modeFieldsBtn      = $("modeFieldsBtn");
+  var modeDescribeBtn    = $("modeDescribeBtn");
+  var fieldsSendBtn      = $("fieldsSendBtn");
+
+  var inputMode = "fields";
+  var lastMessageCount = 0;
 
   /* ---------------- state ---------------- */
 
@@ -131,6 +139,28 @@
     return !!(config && config.ready);
   }
 
+  function setInputMode(mode) {
+    inputMode = mode === "describe" ? "describe" : "fields";
+    var isFields = inputMode === "fields";
+
+    if (modeFieldsBtn) {
+      modeFieldsBtn.classList.toggle("is-active", isFields);
+      modeFieldsBtn.setAttribute("aria-pressed", isFields ? "true" : "false");
+    }
+    if (modeDescribeBtn) {
+      modeDescribeBtn.classList.toggle("is-active", !isFields);
+      modeDescribeBtn.setAttribute("aria-pressed", !isFields ? "true" : "false");
+    }
+
+    builder.hidden = !isFields;
+    composer.hidden = isFields;
+
+    if (!isFields && !input.value.trim() && $("fTo") && $("fTo").value.trim()) {
+      input.value = composePromptFromFields();
+      autosize();
+    }
+  }
+
   /* The hero, the setup gate and the composer lock are all driven by one
      question: does the server have live credentials yet? */
   function updateEmptyState() {
@@ -140,23 +170,32 @@
     setupGate.hidden = ready || hasMessages;
     hero.classList.toggle("is-hidden", !ready || hasMessages);
 
-    if (!ready) {
-      builder.hidden = true;
-      builderToggle.hidden = true;
-    } else if (!hasMessages) {
-      builder.hidden = false;
-      builderToggle.hidden = true;
-      builderOpenInChat = false;
-    } else {
-      builder.hidden = !builderOpenInChat;
-      builderToggle.hidden = false;
-      builderToggle.setAttribute("aria-expanded", builderOpenInChat ? "true" : "false");
-      builderToggle.textContent = builderOpenInChat ? "Hide trip fields" : "Edit trip fields";
+    if (plannerPanel && landingPlannerHost && chatPlannerHost) {
+      plannerPanel.hidden = !ready;
+      if (ready) {
+        if (hasMessages) {
+          if (plannerPanel.parentNode !== chatPlannerHost) {
+            chatPlannerHost.appendChild(plannerPanel);
+          }
+          if (lastMessageCount === 0) {
+            setInputMode("describe");
+          }
+        } else {
+          if (plannerPanel.parentNode !== landingPlannerHost) {
+            landingPlannerHost.appendChild(plannerPanel);
+          }
+          if (lastMessageCount > 0) {
+            setInputMode("fields");
+          }
+        }
+      }
     }
+    lastMessageCount = messages.children.length;
 
     composerWrap.classList.toggle("is-locked", !ready);
     input.disabled = !ready || busy;
     sendBtn.disabled = !ready || busy;
+    if (fieldsSendBtn) fieldsSendBtn.disabled = !ready || busy;
   }
 
   function applyConfig(data) {
@@ -1256,21 +1295,33 @@
   function setBusy(state) {
     busy = state;
     sendBtn.classList.toggle("is-busy", state);
+    if (fieldsSendBtn) fieldsSendBtn.classList.toggle("is-busy", state);
     updateEmptyState();
   }
 
   function send(text) {
     if (busy) return;
 
-    var message = String(text == null ? input.value : text).trim();
-    if (!message && $("fTo").value.trim()) {
+    var message;
+    if (text != null) {
+      message = String(text).trim();
+    } else if (inputMode === "fields") {
       message = composePromptFromFields();
-    }
-    if (!message) {
-      toast("Enter a destination or describe your trip first.");
-      if ($("fTo") && !builder.hidden) $("fTo").focus();
-      else input.focus();
-      return;
+      if (!message) {
+        toast("Enter a destination first.");
+        if ($("fTo")) $("fTo").focus();
+        return;
+      }
+    } else {
+      message = String(input.value || "").trim();
+      if (!message && $("fTo") && $("fTo").value.trim()) {
+        message = composePromptFromFields();
+      }
+      if (!message) {
+        toast("Describe your trip or switch to Use fields.");
+        input.focus();
+        return;
+      }
     }
 
     if (!isReady()) {
@@ -1389,7 +1440,7 @@
       })
       .then(function () {
         setBusy(false);
-        input.focus();
+        if (!composer.hidden && isReady()) input.focus();
       });
   }
 
@@ -1399,8 +1450,11 @@
     if (busy) { toast("Wait for the current plan to finish."); return; }
     threadId = null;
     messages.innerHTML = "";
+    setInputMode("fields");
     updateEmptyState();
-    if (isReady()) input.focus();
+    conversation.scrollTop = 0;
+    window.scrollTo(0, 0);
+    if (isReady() && $("fTo") && window.innerWidth > 900) $("fTo").focus({ preventScroll: true });
   }
 
   $("newTripBtn").addEventListener("click", startNewTrip);
@@ -1432,9 +1486,7 @@
     });
   });
 
-  /* ---------------- trip builder ---------------- */
-
-  var builderToggle = $("builderToggle");
+  /* ---------------- mode toggle & trip builder ---------------- */
 
   function composePromptFromFields() {
     var from    = $("fFrom").value.trim();
@@ -1470,10 +1522,33 @@
     return parts.join(" ") + ". Find flights, hotels, the weather outlook and a day-by-day itinerary.";
   }
 
-  builderToggle.addEventListener("click", function () {
-    builderOpenInChat = !builderOpenInChat;
-    updateEmptyState();
-    if (builderOpenInChat) $("fFrom").focus();
+  if (modeFieldsBtn) {
+    modeFieldsBtn.addEventListener("click", function () {
+      setInputMode("fields");
+      if ($("fTo") && window.innerWidth > 900) $("fTo").focus({ preventScroll: true });
+    });
+  }
+
+  if (modeDescribeBtn) {
+    modeDescribeBtn.addEventListener("click", function () {
+      setInputMode("describe");
+      if (isReady()) input.focus();
+    });
+  }
+
+  if (fieldsSendBtn) {
+    fieldsSendBtn.addEventListener("click", function () {
+      send();
+    });
+  }
+
+  builder.querySelectorAll("input").forEach(function (fieldInput) {
+    fieldInput.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        send();
+      }
+    });
   });
 
   document.querySelectorAll("#interestChips .chip").forEach(function (chip) {
@@ -1485,26 +1560,12 @@
     document.querySelectorAll("#interestChips .chip").forEach(function (c) { c.classList.remove("on"); });
   });
 
-  $("builderApply").addEventListener("click", function () {
-    var sentence = composePromptFromFields();
-    if (!sentence) {
-      toast("Add a destination first.");
-      $("fTo").focus();
-      return;
-    }
-
-    input.value = sentence;
-    autosize();
-    input.focus();
-  });
-
   /* ---------------- boot ---------------- */
 
   initTheme();
+  setInputMode("fields");
   updateEmptyState();
-  refreshConfig().then(function () {
-    if (isReady() && window.innerWidth > 900) input.focus({ preventScroll: true });
-  });
+  refreshConfig();
   setInterval(refreshConfig, 60000);
   autosize();
 })();
