@@ -167,10 +167,10 @@
     if (data && data.ready) {
       statusBtn.setAttribute("data-state", "ok");
       statusText.textContent = "Server connected";
-      statusBtn.title = "Keys configured — open settings";
+      statusBtn.title = "Keys ready — open settings";
     } else {
       statusBtn.setAttribute("data-state", "setup");
-      statusText.textContent = "API keys needed";
+      statusText.textContent = "Add your API keys to start planning";
       statusBtn.title = "Add your API keys to start planning";
 
       var labels = missing.map(function (name) {
@@ -217,7 +217,7 @@
     container.innerHTML = "";
 
     if (!config || !config.credentials) {
-      container.appendChild(el("p", "cred-loading", "Loading…"));
+      container.appendChild(el("p", "cred-loading", "Loading keys..."));
       return;
     }
 
@@ -249,8 +249,8 @@
 
       var reveal = el("button", "icon-btn sm");
       reveal.type = "button";
-      reveal.title = "Show / hide";
-      reveal.setAttribute("aria-label", "Show or hide value");
+      reveal.title = "Show or hide key";
+      reveal.setAttribute("aria-label", "Show or hide key");
       reveal.appendChild(icon("M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"));
       reveal.addEventListener("click", function () {
         box.type = box.type === "password" ? "text" : "password";
@@ -350,7 +350,7 @@
         }
 
         applyConfig(out.data);
-        toast(out.data.ready ? "Connected." : "Saved — one key still missing.");
+        toast(out.data.ready ? "Keys saved." : "Keys saved. Add the remaining key to start.");
       })
       .catch(function () {
         toast("Could not reach the server.");
@@ -636,11 +636,11 @@
       var text = plainTextOf(result);
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(text).then(
-          function () { toast("Plan copied to clipboard"); },
-          function () { toast("Could not copy"); }
+          function () { toast("Copied itinerary."); },
+          function () { toast("Could not copy itinerary."); }
         );
       } else {
-        toast("Clipboard not available");
+        toast("Clipboard is not available.");
       }
     }));
 
@@ -667,10 +667,10 @@
       a.click();
       document.body.removeChild(a);
       setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
-      toast("Downloaded calendar (.ics)");
+      toast("Saved calendar file (.ics).");
     }));
 
-    tools.appendChild(toolButton("Print", "M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2M6 14h12v7H6z", function () {
+    tools.appendChild(toolButton("Print itinerary", "M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2M6 14h12v7H6z", function () {
       window.print();
     }));
 
@@ -723,13 +723,13 @@
           .then(function (r) { return r.json(); })
           .then(function (data) {
             if (data && data.success) {
-              toast("Thanks — feedback saved to contextual bandit");
+              toast("Thanks, feedback saved.");
             } else {
-              toast((data && data.error) || "Could not save feedback");
+              toast((data && data.error) || "Could not save feedback.");
             }
           })
           .catch(function () {
-            toast("Could not reach server for feedback");
+            toast("Could not reach the server to save feedback.");
           });
       }
 
