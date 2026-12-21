@@ -4,15 +4,26 @@
 (function () {
   "use strict";
 
-  var DAY_COLORS = [
-    "#0d9488", // teal (accent)
-    "#0891b2", // cyan
-    "#7c3aed", // violet
-    "#d97706", // amber
-    "#e11d48", // rose
-    "#2563eb", // blue
-    "#16a34a"  // green
+  var FALLBACK_DAY_COLORS = [
+    "#D7263D", // line-1
+    "#F2A900", // line-2
+    "#1B998B", // line-3
+    "#2E5EAA", // line-4
+    "#8E44AD", // line-5
+    "#E36414"  // line-6
   ];
+
+  function readDayColors() {
+    var cs = window.getComputedStyle ? getComputedStyle(document.documentElement) : null;
+    var cols = [];
+    for (var i = 1; i <= 6; i++) {
+      var val = cs ? cs.getPropertyValue("--line-" + i).trim() : "";
+      cols.push(val || FALLBACK_DAY_COLORS[i - 1]);
+    }
+    return cols;
+  }
+
+  var DAY_COLORS = readDayColors();
 
   var CATEGORY_LABELS = {
     sight: "Sight",
@@ -49,9 +60,11 @@
     var meta = el(
       "div",
       "map-popup-meta",
-      "Day " + (pt.day || 1) + " · " + (CATEGORY_LABELS[pt.category] || "Stop")
+      "Day " + (pt.day || 1) + ", " + (CATEGORY_LABELS[pt.category] || "Stop")
     );
-    meta.style.color = colorForDay(pt.day);
+    var dot = el("span", "map-popup-dot");
+    dot.style.background = colorForDay(pt.day);
+    meta.insertBefore(dot, meta.firstChild);
     box.appendChild(meta);
     box.appendChild(el("strong", "map-popup-title", pt.name || "Stop"));
     if (pt.display_name && pt.display_name !== pt.name) {
@@ -71,6 +84,7 @@
   function renderMap(container, rawPoints, opts) {
     container.innerHTML = "";
     opts = opts || {};
+    DAY_COLORS = readDayColors();
 
     var points = validPoints(rawPoints);
     var pendingStops = Array.isArray(opts.pendingStops) ? opts.pendingStops.slice() : [];
@@ -159,9 +173,9 @@
     function updateCountText(donePending, totalPending) {
       var n = entries.length;
       var km = routeDistanceKm();
-      var base = n + (n === 1 ? " stop" : " stops") + (km >= 0.2 ? " · ~" + km.toFixed(1) + " km route" : "");
+      var base = n + (n === 1 ? " stop" : " stops") + (km >= 0.2 ? ", ~" + km.toFixed(1) + " km route" : "");
       if (totalPending > 0 && donePending < totalPending) {
-        countLabel.textContent = base + " · plotting " + donePending + "/" + totalPending + "…";
+        countLabel.textContent = base + ", locating " + donePending + " of " + totalPending + "...";
         countLabel.classList.add("is-loading");
       } else {
         countLabel.textContent = base;
@@ -217,9 +231,10 @@
       if (dayCoords.length >= 2) {
         var line = L.polyline(dayCoords, {
           color: colorForDay(d),
-          weight: 2.5,
-          opacity: 0.72,
-          dashArray: "5, 6"
+          weight: 4,
+          opacity: 0.9,
+          lineCap: "round",
+          lineJoin: "round"
         });
         if (activeDay === null || activeDay === d) {
           line.addTo(map);
@@ -264,12 +279,13 @@
       var idx = entries.length;
       var color = colorForDay(dayNum);
 
+      var pinFg = color.toLowerCase() === "#f2a900" ? "#16232B" : "#ffffff";
       var icon = L.divIcon({
         className: "map-pin-wrap",
-        html: '<span class="map-pin" style="background:' + color + '">' + (idx + 1) + "</span>",
-        iconSize: [28, 28],
-        iconAnchor: [14, 14],
-        popupAnchor: [0, -14]
+        html: '<span class="map-pin" style="background:' + color + ";color:" + pinFg + '">' + (idx + 1) + "</span>",
+        iconSize: [24, 24],
+        iconAnchor: [12, 12],
+        popupAnchor: [0, -12]
       });
 
       var marker = L.marker([pt.lat, pt.lng], { icon: icon });
@@ -283,7 +299,7 @@
       var dot = el("span", "map-stop-dot");
       dot.style.background = color;
       chip.appendChild(dot);
-      chip.appendChild(el("span", "map-stop-day", "D" + dayNum));
+      chip.appendChild(el("span", "map-stop-day", "Day " + dayNum));
       chip.appendChild(el("span", "map-stop-name", pt.name));
       chip.hidden = !(activeDay === null || activeDay === dayNum);
       chip.addEventListener("click", function () {

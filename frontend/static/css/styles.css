@@ -1286,6 +1286,10 @@ svg { width: 1em; height: 1em; display: block; }
   z-index: 1;
 }
 
+.leaflet-tile-pane {
+  filter: grayscale(.85) contrast(.95);
+}
+
 .map-pin-wrap { background: transparent; border: 0; }
 
 .map-pin {
@@ -1309,9 +1313,20 @@ svg { width: 1em; height: 1em; display: block; }
 }
 
 .map-popup-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 11.5px;
   font-weight: 650;
+  color: var(--text-soft);
   margin-bottom: 3px;
+}
+
+.map-popup-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex: none;
 }
 
 .map-popup-title {
@@ -1327,44 +1342,68 @@ svg { width: 1em; height: 1em; display: block; }
   color: var(--text-soft);
 }
 
+/* Station list with continuous vertical transit line */
 .map-stops-list {
+  position: relative;
   display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
-  margin-top: 12px;
+  flex-direction: column;
+  margin-top: 14px;
+  padding-left: 4px;
+}
+
+.map-stops-list::before {
+  content: "";
+  position: absolute;
+  left: 9px;
+  top: 14px;
+  bottom: 14px;
+  width: 2px;
+  background: var(--border-strong);
+  z-index: 0;
 }
 
 .map-stop-chip {
-  display: inline-flex;
+  position: relative;
+  display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-strong);
-  background: var(--surface);
+  gap: 10px;
+  width: 100%;
+  padding: 8px 6px 8px 0;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
   color: var(--text);
   font-family: var(--font);
-  font-size: 12px;
+  font-size: 13px;
+  text-align: left;
   cursor: pointer;
 }
+
+.map-stop-chip:last-child { border-bottom: 0; }
 
 .map-stop-chip[hidden] { display: none; }
 
 .map-stop-chip:hover {
-  border-color: var(--signal);
+  background: var(--surface-2);
 }
 
 .map-stop-dot {
-  width: 8px;
-  height: 8px;
+  position: relative;
+  z-index: 1;
+  width: 12px;
+  height: 12px;
   border-radius: 999px;
+  border: 2px solid var(--surface);
   flex: none;
 }
 
 .map-stop-day {
   font-weight: 650;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: var(--text-muted);
+  min-width: 44px;
 }
 
 .map-stop-name { font-weight: 550; }
