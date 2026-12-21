@@ -573,6 +573,127 @@
     return ["# " + (result.__query || "Trip plan"), "", toText(result.answer)].join("\n");
   }
 
+  var destPhotoCache = {};
+
+  function stripHtmlText(html) {
+    if (!html) return "";
+    var tmp = document.createElement("div");
+    tmp.innerHTML = String(html);
+    return (tmp.textContent || tmp.innerText || "").replace(/\s+/g, " ").trim();
+  }
+
+  function extractDestinationName(result) {
+    var allStops = []
+      .concat(Array.isArray(result.map_points) ? result.map_points : [])
+      .concat(Array.isArray(result.pending_stops) ? result.pending_stops : []);
+    for (var i = 0; i < allStops.length; i++) {
+      if (allStops[i] && allStops[i].destination) {
+        return String(allStops[i].destination).trim();
+      }
+    }
+    var cites = Array.isArray(result.guide_citations) ? result.guide_citations : [];
+    for (var j = 0; j < cites.length; j++) {
+      var lbl = (cites[j] && (cites[j].label || cites[j].source)) || "";
+      var cm = lbl.match(/Wikivoyage:\s*([^>|]+)/i);
+      if (cm && cm[1]) return cm[1].trim();
+    }
+    var q = String(result.__query || "").trim();
+    var qm = q.match(/\btrip\s+to\s+([A-Z][A-Za-z\s-]{1,28}?)(?:\s+(?:from|in|for|on|under|with|\d|,|\.)|$)/)
+          || q.match(/\bto\s+([A-Z][A-Za-z\s-]{1,28}?)(?:\s+(?:from|in|for|on|under|with|\d|,|\.)|$)/);
+    if (qm && qm[1]) return qm[1].trim();
+    return $("fTo") ? $("fTo").value.trim() : "";
+  }
+
+  function fetchDestinationPhoto(dest) {
+    if (!dest) return Promise.resolve(null);
+    var key = dest.toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(destPhotoCache, key)) {
+      return Promise.resolve(destPhotoCache[key]);
+    }
+    var wpUrl = "https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&prop=pageimages&piprop=thumbnail|name&pithumbsize=960&redirects=1&titles=" + encodeURIComponent(dest);
+    return fetch(wpUrl)
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (data) {
+        var pages = data && data.query && data.query.pages;
+        if (!pages) return null;
+        var page = pages[Object.keys(pages)[0]];
+        if (!page || !page.thumbnail || !page.thumbnail.source || !page.pageimage) return null;
+        if (/\.svg$/i.test(page.pageimage)) return null;
+        var imgUrl = page.thumbnail.source;
+        var fileTitle = "File:" + page.pageimage;
+        var commonsUrl = "https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&prop=imageinfo&iiprop=url|extmetadata&titles=" + encodeURIComponent(fileTitle);
+        return fetch(commonsUrl)
+          .then(function (r2) { return r2.ok ? r2.json() : null; })
+          .then(function (metaData) {
+            var mPages = metaData && metaData.query && metaData.query.pages;
+            if (!mPages) return null;
+            var mPage = mPages[Object.keys(mPages)[0]];
+            var info = mPage && mPage.imageinfo && mPage.imageinfo[0];
+            var ext = info && info.extmetadata;
+            var license = ext && ext.LicenseShortName && ext.LicenseShortName.value;
+            if (!license) return null;
+            var artist = stripHtmlText(ext && ext.Artist && ext.Artist.value) || "Wikimedia contributor";
+            var licenseUrl = (ext && ext.LicenseUrl && ext.LicenseUrl.value) || "";
+            var descUrl = (info && info.descriptionurl) || ("https://commons.wikimedia.org/wiki/" + encodeURIComponent(fileTitle));
+            return {
+              dest: page.title || dest,
+              src: imgUrl,
+              artist: artist,
+              license: license,
+              licenseUrl: /^https?:\/\//i.test(licenseUrl) ? licenseUrl : "",
+              fileUrl: /^https?:\/\//i.test(descUrl) ? descUrl : ""
+            };
+          });
+      })
+      .then(function (photo) {
+        destPhotoCache[key] = photo;
+        return photo;
+      })
+      .catch(function () {
+        return null;
+      });
+  }
+
+  function attachDestinationPhoto(planPane, result) {
+    var dest = extractDestinationName(result);
+    if (!dest) return;
+    fetchDestinationPhoto(dest).then(function (photo) {
+      if (!photo || !photo.src || !planPane.isConnected) return;
+      var fig = el("figure", "plan-photo");
+      var img = document.createElement("img");
+      img.className = "plan-photo-img";
+      img.src = photo.src;
+      img.alt = photo.dest;
+      img.loading = "lazy";
+      img.addEventListener("error", function () {
+        if (fig.parentNode) fig.parentNode.removeChild(fig);
+      });
+      fig.appendChild(img);
+
+      var cap = el("figcaption", "plan-photo-caption");
+      cap.appendChild(document.createTextNode("Photo of " + photo.dest + " by " + photo.artist + ", "));
+      if (photo.licenseUrl) {
+        var licLink = el("a", null, photo.license);
+        licLink.href = photo.licenseUrl;
+        licLink.target = "_blank";
+        licLink.rel = "noopener";
+        cap.appendChild(licLink);
+      } else {
+        cap.appendChild(document.createTextNode(photo.license));
+      }
+      cap.appendChild(document.createTextNode(" via "));
+      var srcLink = el("a", null, "Wikimedia Commons");
+      srcLink.href = photo.fileUrl;
+      srcLink.target = "_blank";
+      srcLink.rel = "noopener";
+      cap.appendChild(srcLink);
+      cap.appendChild(document.createTextNode("."));
+      fig.appendChild(cap);
+
+      planPane.insertBefore(fig, planPane.firstChild);
+    });
+  }
+
   function renderResult(result) {
     var card = el("article", "card");
 
@@ -681,6 +802,7 @@
     var body = el("div", "card-body");
     var planPane = el("div", "plan-pane");
     planPane.appendChild(mdBlock(result.answer, "No itinerary text was returned. Try adding dates or a city name and re-running."));
+    attachDestinationPhoto(planPane, result);
     var disclaimer = el("p", "cred-hint", "Planning estimates only: fares and budgets are approximate.");
     disclaimer.style.marginTop = "14px";
     planPane.appendChild(disclaimer);

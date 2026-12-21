@@ -899,6 +899,37 @@ svg { width: 1em; height: 1em; display: block; }
 [data-theme="light"] .ico-sun  { display: none; }
 [data-theme="light"] .ico-moon { display: block; }
 
+/* ---------------- destination photo ---------------- */
+
+.plan-photo {
+  margin: 0 0 18px;
+  max-width: 68ch;
+}
+
+.plan-photo-img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 7;
+  max-height: 240px;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.plan-photo-caption {
+  margin-top: 6px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.plan-photo-caption a {
+  color: var(--text-soft);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 /* ---------------- markdown guidebook output ---------------- */
 
 .md {
