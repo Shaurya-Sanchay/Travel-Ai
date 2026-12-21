@@ -550,6 +550,15 @@
     }
 
     box.innerHTML = window.MD.render(text);
+    box.querySelectorAll("h1, h2, h3, h4").forEach(function (heading) {
+      var match = (heading.textContent || "").trim().match(/^Day\s*(\d+)/i);
+      if (match) {
+        var dayNum = Math.max(1, parseInt(match[1], 10) || 1);
+        var slot = ((dayNum - 1) % 6) + 1;
+        heading.setAttribute("data-day", String(dayNum));
+        heading.setAttribute("data-line", String(slot));
+      }
+    });
     return box;
   }
 
@@ -588,8 +597,8 @@
     if (result.llm_calls) metaParts.push(result.llm_calls + " LLM calls");
 
     var titleBox = el("div", "card-title");
-    titleBox.appendChild(el("strong", null, "TravelAI"));
-    titleBox.appendChild(el("small", null, metaParts.length ? metaParts.join(" · ") : "Plan ready"));
+    titleBox.appendChild(el("strong", null, "Itinerary summary"));
+    titleBox.appendChild(el("small", null, metaParts.length ? metaParts.join(", ") : "Plan ready"));
     head.appendChild(titleBox);
 
     var tabs = el("div", "card-tabs");
@@ -614,7 +623,7 @@
     detailsTab.type = "button";
     detailsTab.setAttribute("role", "tab");
     detailsTab.setAttribute("aria-selected", "false");
-    detailsTab.appendChild(el("span", null, "Details"));
+    detailsTab.appendChild(el("span", null, "Sources"));
     if (citations.length) {
       detailsTab.appendChild(el("span", "tab-count", String(citations.length)));
     }
@@ -673,9 +682,9 @@
 
     var body = el("div", "card-body");
     var planPane = el("div", "plan-pane");
-    planPane.appendChild(mdBlock(result.answer, "The agent returned an empty response."));
-    var disclaimer = el("p", "cred-hint", "Estimates only: airfares and budgets are approximate and flight live pricing requires a paid AviationStack plan.");
-    disclaimer.style.marginTop = "12px";
+    planPane.appendChild(mdBlock(result.answer, "No itinerary text was returned. Try adding dates or a city name and re-running."));
+    var disclaimer = el("p", "cred-hint", "Planning estimates only: fares and budgets are approximate.");
+    disclaimer.style.marginTop = "14px";
     planPane.appendChild(disclaimer);
 
     var mapPane = el("div", "map-pane");
@@ -757,11 +766,36 @@
     }
 
     var mapHandle = null;
+    var activeView = "plan";
+    var desktopSplitMq = window.matchMedia ? window.matchMedia("(min-width: 1024px)") : null;
 
-    function showTab(view) {
-      var isPlan = view === "plan";
-      var isMap = view === "map";
-      var isDetails = view === "details";
+    function ensureMapMounted() {
+      if (!mapHandle && window.TravelMap) {
+        mapHandle = window.TravelMap.render(mapPane, mapPoints, {
+          pendingStops: pendingStops,
+          geocodeFn: geocodePendingStop,
+          onResolved: function (resolved, origStop) {
+            mapPoints.push(resolved);
+            var idx = pendingStops.indexOf(origStop);
+            if (idx !== -1) pendingStops.splice(idx, 1);
+          }
+        });
+      }
+      if (mapHandle && mapHandle.invalidateSize) {
+        requestAnimationFrame(function () {
+          if (!mapPane.hidden) mapHandle.invalidateSize();
+        });
+        setTimeout(function () {
+          if (!mapPane.hidden) mapHandle.invalidateSize();
+        }, 80);
+      }
+    }
+
+    function syncPanes() {
+      var isDesktop = !!(desktopSplitMq && desktopSplitMq.matches);
+      var isPlan = activeView === "plan";
+      var isMap = activeView === "map";
+      var isDetails = activeView === "details";
 
       planTab.classList.toggle("is-active", isPlan);
       planTab.setAttribute("aria-selected", isPlan ? "true" : "false");
@@ -770,47 +804,42 @@
       detailsTab.classList.toggle("is-active", isDetails);
       detailsTab.setAttribute("aria-selected", isDetails ? "true" : "false");
 
+      body.classList.toggle("is-split", isDesktop && isPlan);
+      body.classList.toggle("is-map-solo", isMap);
+
       planPane.hidden = !isPlan;
-      mapPane.hidden = !isMap;
+      mapPane.hidden = isDesktop ? !(isPlan || isMap) : !isMap;
       detailsPane.hidden = !isDetails;
 
-      if (isMap) {
-        if (!mapHandle && window.TravelMap) {
-          mapHandle = window.TravelMap.render(mapPane, mapPoints, {
-            pendingStops: pendingStops,
-            geocodeFn: geocodePendingStop,
-            onResolved: function (resolved, origStop) {
-              mapPoints.push(resolved);
-              var idx = pendingStops.indexOf(origStop);
-              if (idx !== -1) pendingStops.splice(idx, 1);
-            }
-          });
-        }
-        if (mapHandle && mapHandle.invalidateSize) {
-          requestAnimationFrame(function () {
-            mapHandle.invalidateSize();
-          });
-          setTimeout(function () {
-            if (!mapPane.hidden) mapHandle.invalidateSize();
-          }, 80);
-        }
+      if (!mapPane.hidden) {
+        ensureMapMounted();
       }
+    }
+
+    function showTab(view) {
+      activeView = view;
+      syncPanes();
     }
 
     planTab.addEventListener("click", function () { showTab("plan"); });
     mapTab.addEventListener("click", function () { showTab("map"); });
     detailsTab.addEventListener("click", function () { showTab("details"); });
 
+    if (desktopSplitMq && desktopSplitMq.addEventListener) {
+      desktopSplitMq.addEventListener("change", syncPanes);
+    }
+
     var wrap = el("div", "msg");
     wrap.appendChild(card);
     messages.appendChild(wrap);
+    requestAnimationFrame(syncPanes);
     return wrap;
   }
 
   function buildDetailsPane(container, result, citations) {
     if (citations.length) {
       var srcSec = el("section", "detail-section");
-      srcSec.appendChild(el("h4", "detail-heading", "📚 Retrieved Guide Sources (" + citations.length + ")"));
+      srcSec.appendChild(el("h4", "detail-heading", "Guide sources (" + citations.length + ")"));
       var srcList = el("div", "source-list");
       citations.forEach(function (c) {
         var item = c.url ? document.createElement("a") : el("div");
@@ -832,7 +861,7 @@
     var timingKeys = Object.keys(timings);
     if (timingKeys.length) {
       var tSec = el("section", "detail-section");
-      tSec.appendChild(el("h4", "detail-heading", "⏱️ Pipeline Timings"));
+      tSec.appendChild(el("h4", "detail-heading", "Step timings"));
       var tRow = el("div", "timing-pills");
       timingKeys.forEach(function (k) {
         tRow.appendChild(el("span", "timing-pill", k.replace("_ms", "") + ": " + timings[k] + " ms"));
@@ -842,15 +871,15 @@
     }
 
     var sections = [
-      { title: "✈️ Flight Agent Output", data: result.flight_results },
-      { title: "🏨 Hotel Agent Output", data: result.hotel_results },
-      { title: "🌤️ Weather Agent Output", data: result.weather_results }
+      { title: "Flight options", data: result.flight_results, empty: "No flight notes returned for this route." },
+      { title: "Stay options", data: result.hotel_results, empty: "No accommodation notes returned for this route." },
+      { title: "Weather outlook", data: result.weather_results, empty: "No seasonal weather summary returned." }
     ];
 
     sections.forEach(function (s) {
       var sec = el("section", "detail-section");
       sec.appendChild(el("h4", "detail-heading", s.title));
-      sec.appendChild(mdBlock(s.data, "No data returned."));
+      sec.appendChild(mdBlock(s.data, s.empty));
       container.appendChild(sec);
     });
 
