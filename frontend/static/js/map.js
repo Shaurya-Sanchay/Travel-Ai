@@ -41,6 +41,31 @@
     return node;
   }
 
+  function contrastTextFor(hexOrRgb) {
+    var s = String(hexOrRgb || "").trim();
+    var r = 0, g = 0, b = 0;
+    if (s.charAt(0) === "#" && (s.length === 7 || s.length === 4)) {
+      if (s.length === 4) {
+        r = parseInt(s[1] + s[1], 16);
+        g = parseInt(s[2] + s[2], 16);
+        b = parseInt(s[3] + s[3], 16);
+      } else {
+        r = parseInt(s.slice(1, 3), 16);
+        g = parseInt(s.slice(3, 5), 16);
+        b = parseInt(s.slice(5, 7), 16);
+      }
+    } else {
+      var m = s.match(/(\d+),\s*(\d+),\s*(\d+)/);
+      if (m) {
+        r = parseInt(m[1], 10);
+        g = parseInt(m[2], 10);
+        b = parseInt(m[3], 10);
+      }
+    }
+    var lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    return lum > 0.55 ? "#16232B" : "#ffffff";
+  }
+
   function colorForDay(day) {
     var idx = Math.max(0, (Number(day) || 1) - 1) % DAY_COLORS.length;
     return DAY_COLORS[idx];
@@ -95,8 +120,8 @@
     if (!points.length && !canLazyGeocode) {
       renderEmptyState(
         container,
-        "No map stops available",
-        "No geocodable stops were returned for this itinerary. Try asking for specific landmarks, neighborhoods, or hotels."
+        "No map stops listed",
+        "This itinerary did not name specific venues to plot. Ask in a follow-up to include landmark, hotel, or neighbourhood names."
       );
       return {
         invalidateSize: function () {},
@@ -105,7 +130,7 @@
     }
 
     if (typeof window.L === "undefined") {
-      renderEmptyState(container, "Map library unavailable", "Leaflet failed to load from CDN.");
+      renderEmptyState(container, "Map library unavailable", "The map stylesheet or script could not load. Check your network connection and refresh.");
       return {
         invalidateSize: function () {},
         destroy: function () {}
@@ -279,7 +304,7 @@
       var idx = entries.length;
       var color = colorForDay(dayNum);
 
-      var pinFg = color.toLowerCase() === "#f2a900" ? "#16232B" : "#ffffff";
+      var pinFg = contrastTextFor(color);
       var icon = L.divIcon({
         className: "map-pin-wrap",
         html: '<span class="map-pin" style="background:' + color + ";color:" + pinFg + '">' + (idx + 1) + "</span>",
@@ -366,8 +391,8 @@
           map.remove();
           renderEmptyState(
             container,
-            "No map stops available",
-            "No geocodable stops were found for this itinerary. Try asking for specific landmarks, neighborhoods, or hotels."
+            "No map stops listed",
+            "Could not find coordinates for these stop names. Try adding clearer street or neighbourhood names in a follow-up."
           );
         }
       });

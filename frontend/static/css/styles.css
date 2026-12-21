@@ -481,7 +481,7 @@ svg { width: 1em; height: 1em; display: block; }
 
 .card-body { padding: 20px 22px 22px; }
 
-/* ---------------- progress bar ---------------- */
+/* ---------------- loading checklist & result skeleton ---------------- */
 
 .progress-card { padding: 16px 20px 18px; }
 
@@ -490,12 +490,14 @@ svg { width: 1em; height: 1em; display: block; }
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 14px;
 }
 
 .progress-label {
-  font-size: 13.5px;
-  font-weight: 600;
+  font-size: 14px;
+  font-weight: 700;
   color: var(--text);
   min-width: 0;
   overflow: hidden;
@@ -506,30 +508,122 @@ svg { width: 1em; height: 1em; display: block; }
 .progress-meta {
   display: flex;
   align-items: baseline;
-  gap: 7px;
+  gap: 4px;
   flex: none;
   font-size: 12.5px;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 .progress-meta b { color: var(--accent-text); font-weight: 700; }
-.progress-sep { opacity: .45; }
 
-.progress-track {
-  height: 6px;
-  border-radius: 0;
-  overflow: hidden;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
+.pipeline-grid {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.85fr) minmax(0, 1.15fr);
+  gap: 20px;
+  align-items: start;
 }
 
-.progress-fill {
+.pipeline-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pipeline-step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 4px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.pipeline-step:last-child { border-bottom: 0; }
+
+.step-mark {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  border: 2px solid var(--border-strong);
+  flex: none;
   position: relative;
-  height: 100%;
-  width: 0;
-  border-radius: 0;
+}
+
+.step-label { flex: 1; min-width: 0; }
+
+.step-status {
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.pipeline-step[data-state="active"] {
+  color: var(--text);
+  font-weight: 600;
+}
+.pipeline-step[data-state="active"] .step-mark {
+  border-color: var(--signal);
   background: var(--signal);
-  transition: width .25s linear;
+}
+.pipeline-step[data-state="active"] .step-status {
+  color: var(--accent-text);
+}
+
+.pipeline-step[data-state="done"] {
+  color: var(--text-soft);
+}
+.pipeline-step[data-state="done"] .step-mark {
+  border-color: #1B998B;
+  background: #1B998B;
+}
+.pipeline-step[data-state="done"] .step-mark::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 1px;
+  width: 4px;
+  height: 7px;
+  border: solid #ffffff;
+  border-width: 0 1.8px 1.8px 0;
+  transform: rotate(45deg);
+}
+.pipeline-step[data-state="done"] .step-status {
+  color: var(--ok);
+}
+
+.pipeline-skeleton {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(120px, 0.8fr);
+  gap: 14px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+
+.skel-col { display: flex; flex-direction: column; gap: 9px; }
+
+.skel-line,
+.skel-table,
+.skel-map {
+  background: var(--surface-2);
+  border-radius: var(--radius-sm);
+  animation: skelPulse 1.6s ease-in-out infinite;
+}
+
+.skel-line { height: 11px; width: 100%; }
+.skel-h { height: 16px; width: 58%; border-left: 3px solid var(--border-strong); border-radius: 0; }
+.skel-mid { width: 78%; }
+.skel-short { width: 46%; }
+.skel-table { height: 48px; width: 100%; border: 1px solid var(--border); }
+.skel-map { height: 146px; width: 100%; border: 1px solid var(--border); }
+
+@keyframes skelPulse {
+  0%, 100% { opacity: .65; }
+  50% { opacity: .95; }
 }
 
 .error-card {
@@ -537,6 +631,8 @@ svg { width: 1em; height: 1em; display: block; }
   background: var(--surface);
 }
 .error-body { display: flex; gap: 12px; padding: 16px 18px; }
+.error-content { flex: 1; min-width: 0; }
+.error-actions { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
 .error-body .error-ico { color: var(--rose); font-size: 20px; flex: none; margin-top: 2px; }
 .error-body strong { display: block; font-size: 13.5px; margin-bottom: 3px; }
 .error-body p { font-size: 13px; color: var(--text-soft); overflow-wrap: anywhere; }
@@ -963,6 +1059,8 @@ svg { width: 1em; height: 1em; display: block; }
   .hero { padding-top: 20px; }
   .hero-top { grid-template-columns: 1fr; gap: 16px; }
   .hero-art { max-width: 380px; }
+  .pipeline-grid,
+  .pipeline-skeleton { grid-template-columns: 1fr; }
   .builder-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .card-body { padding: 16px 16px 18px; }
   .suggestion { flex-direction: column; align-items: flex-start; gap: 2px; }

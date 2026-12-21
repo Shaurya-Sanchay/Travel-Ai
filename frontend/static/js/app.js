@@ -54,17 +54,14 @@
   var config = null;     // last /api/config payload
   var savingConfig = false;
 
-  /* One bar, not five rows. The backend answers once at the end, so these
-     weights are an estimate of how long each stage takes - the label is
-     indicative, not a live event feed. */
-  var PHASES = [
-    { label: "Fetching flights data",        weight: 0.18 },
-    { label: "Searching hotels",             weight: 0.15 },
-    { label: "Checking the weather",         weight: 0.12 },
-    { label: "Researching destination guide", weight: 0.13 },
-    { label: "Building your itinerary",      weight: 0.18 },
-    { label: "Mapping itinerary stops",      weight: 0.10 },
-    { label: "Writing your final plan",      weight: 0.14 }
+  var PIPELINE_STEPS = [
+    { id: "flight_agent",      label: "Check flight options",        weight: 0.16 },
+    { id: "hotel_agent",       label: "Search stays and rates",      weight: 0.15 },
+    { id: "weather_agent",     label: "Check seasonal weather",      weight: 0.12 },
+    { id: "destination_guide", label: "Read local travel guides",    weight: 0.14 },
+    { id: "itinerary_agent",   label: "Build day-by-day schedule",   weight: 0.18 },
+    { id: "map_stops",         label: "Extract route stops",         weight: 0.11 },
+    { id: "final_agent",       label: "Format final itinerary",      weight: 0.14 }
   ];
 
   var ESTIMATED_MS = 55000;
@@ -935,41 +932,48 @@
     return lines.join("\r\n");
   }
 
-  function renderError(message, kind) {
+  function renderError(message, kind, retryPrompt) {
     var card = el("article", "card error-card");
     var body = el("div", "error-body");
     body.appendChild(icon("M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z", "error-ico"));
 
     var copy = {
       server: {
-        title: "The planner could not finish",
-        detail: "The request reached the server but the agent run failed. Check the uvicorn console for the full traceback."
+        title: "Could not finish this itinerary",
+        detail: "The server ran into a problem building your plan. Try simplifying the destination or dates, then run it again."
       },
       network: {
-        title: "Could not reach the server",
-        detail: "The request never completed. Check that the server is still running."
+        title: "Lost connection to the server",
+        detail: "The request dropped or timed out while the server was busy. Wait a few seconds and retry, or check Settings."
       },
       render: {
-        title: "The plan came back, but could not be displayed",
-        detail: "The agents returned data in an unexpected shape. This is a frontend issue, not an agent failure."
+        title: "Could not display this response",
+        detail: "The server returned data in an unexpected format. Retry the request or start a new trip."
       },
       setup: {
-        title: "Missing credentials",
-        detail: "Add the required keys in Settings, or set them in the server's .env file."
+        title: "Add your API keys to start planning",
+        detail: "Open Settings and enter a valid model key before running another trip."
       }
     }[kind || "server"];
 
-    var textBox = el("div");
+    var textBox = el("div", "error-content");
     textBox.appendChild(el("strong", null, copy.title));
     textBox.appendChild(el("p", null, copy.detail));
-    textBox.appendChild(el("code", null, message));
+    if (message) textBox.appendChild(el("code", null, message));
 
+    var actions = el("div", "error-actions");
     if (kind === "setup") {
-      var open = el("button", "btn btn-soft btn-sm", "Open settings");
+      var open = el("button", "btn btn-primary btn-sm", "Open settings");
       open.type = "button";
       open.addEventListener("click", openSettings);
-      textBox.appendChild(open);
+      actions.appendChild(open);
+    } else if (retryPrompt) {
+      var retry = el("button", "btn btn-soft btn-sm", "Retry request");
+      retry.type = "button";
+      retry.addEventListener("click", function () { send(retryPrompt); });
+      actions.appendChild(retry);
     }
+    if (actions.children.length) textBox.appendChild(actions);
 
     body.appendChild(textBox);
     card.appendChild(body);
@@ -980,71 +984,106 @@
     return wrap;
   }
 
-  /* ---------------- pipeline (loading state) ---------------- */
+  /* ---------------- pipeline (loading checklist + result skeleton) ---------------- */
 
   function renderPipeline() {
     var card = el("article", "card progress-card");
 
     var head = el("div", "progress-head");
-    var label = el("span", "progress-label", PHASES[0].label);
+    var label = el("span", "progress-label", PIPELINE_STEPS[0].label);
     var meta = el("span", "progress-meta");
-    var pct = el("b", null, "0%");
-    meta.appendChild(pct);
-    meta.appendChild(el("span", "progress-sep", "·"));
+    var stepCounter = el("b", null, "0 of 7 steps");
+    meta.appendChild(stepCounter);
+    meta.appendChild(el("span", "progress-sep", ", "));
     var timer = el("span", null, "0s");
     meta.appendChild(timer);
     head.appendChild(label);
     head.appendChild(meta);
     card.appendChild(head);
 
-    var track = el("div", "progress-track");
-    var fill = el("div", "progress-fill");
-    track.appendChild(fill);
-    card.appendChild(track);
+    var body = el("div", "pipeline-grid");
+
+    var list = el("ol", "pipeline-list");
+    var stepRows = [];
+    var stepState = {};
+    var doneCount = 0;
+
+    PIPELINE_STEPS.forEach(function (step, idx) {
+      var li = el("li", "pipeline-step");
+      var state = idx === 0 ? "active" : "pending";
+      stepState[step.id] = state;
+      li.setAttribute("data-state", state);
+
+      var mark = el("span", "step-mark");
+      mark.setAttribute("aria-hidden", "true");
+      var text = el("span", "step-label", step.label);
+      var tag = el("span", "step-status", state === "active" ? "In progress" : "Pending");
+
+      li.appendChild(mark);
+      li.appendChild(text);
+      li.appendChild(tag);
+      list.appendChild(li);
+      stepRows.push({ id: step.id, li: li, tag: tag, label: step.label, weight: step.weight });
+    });
+
+    var skeleton = el("div", "pipeline-skeleton");
+    skeleton.setAttribute("aria-hidden", "true");
+    skeleton.innerHTML =
+      '<div class="skel-col">' +
+      '  <div class="skel-line skel-h"></div>' +
+      '  <div class="skel-line"></div>' +
+      '  <div class="skel-line skel-mid"></div>' +
+      '  <div class="skel-table"></div>' +
+      '  <div class="skel-line skel-h"></div>' +
+      '  <div class="skel-line skel-short"></div>' +
+      '</div>' +
+      '<div class="skel-map"></div>';
+
+    body.appendChild(list);
+    body.appendChild(skeleton);
+    card.appendChild(body);
 
     var wrap = el("div", "msg");
     wrap.appendChild(card);
     messages.appendChild(wrap);
 
     var started = Date.now();
-    var currentPhase = -1;
     var streamOverride = false;
-    var doneNodes = [];
-    var NODE_LABELS = {
-      flight_agent: "Flights",
-      hotel_agent: "Hotels",
-      weather_agent: "Weather",
-      destination_guide: "Guide",
-      itinerary_agent: "Itinerary",
-      map_stops: "Map Stops",
-      final_agent: "Summary"
-    };
+    var activeIdx = 0;
+
+    function applyRowState(row, nextState) {
+      stepState[row.id] = nextState;
+      row.li.setAttribute("data-state", nextState);
+      row.tag.textContent = nextState === "done" ? "Done" : nextState === "active" ? "In progress" : "Pending";
+    }
+
+    function updateCounter() {
+      doneCount = stepRows.filter(function (r) { return stepState[r.id] === "done"; }).length;
+      stepCounter.textContent = doneCount + " of " + stepRows.length + " steps";
+    }
 
     function tick() {
       var elapsed = Date.now() - started;
-
-      // creep towards 97% so the bar never claims to be finished early
-      var ratio = Math.min(elapsed / ESTIMATED_MS, 0.97);
-      if (doneNodes.length) {
-        ratio = Math.max(ratio, Math.min(0.95, 0.15 + doneNodes.length * 0.12));
-      }
-
-      fill.style.width = (ratio * 100).toFixed(1) + "%";
-      pct.textContent = Math.round(ratio * 100) + "%";
       timer.textContent = Math.floor(elapsed / 1000) + "s";
 
       if (streamOverride) return;
 
+      var ratio = Math.min(elapsed / ESTIMATED_MS, 0.97);
       var acc = 0;
-      var index = PHASES.length - 1;
-      for (var i = 0; i < PHASES.length; i++) {
-        acc += PHASES[i].weight;
+      var index = PIPELINE_STEPS.length - 1;
+      for (var i = 0; i < PIPELINE_STEPS.length; i++) {
+        acc += PIPELINE_STEPS[i].weight;
         if (ratio < acc) { index = i; break; }
       }
 
-      if (index !== currentPhase) {
-        currentPhase = index;
-        label.textContent = PHASES[index].label;
+      if (index !== activeIdx) {
+        activeIdx = index;
+        stepRows.forEach(function (row, idx) {
+          if (stepState[row.id] === "done") return;
+          applyRowState(row, idx < index ? "done" : idx === index ? "active" : "pending");
+        });
+        label.textContent = PIPELINE_STEPS[index].label;
+        updateCounter();
       }
     }
 
@@ -1058,15 +1097,33 @@
         label.textContent = msg;
       },
       markNode: function (nodeName) {
-        var name = NODE_LABELS[nodeName] || nodeName;
-        if (doneNodes.indexOf(name) === -1) doneNodes.push(name);
         streamOverride = true;
-        label.textContent = "Completed: " + doneNodes.join(" · ") + "…";
+        var matchedIdx = -1;
+        for (var i = 0; i < stepRows.length; i++) {
+          if (stepRows[i].id === nodeName) {
+            matchedIdx = i;
+            applyRowState(stepRows[i], "done");
+            break;
+          }
+        }
+        var nextActive = null;
+        for (var j = 0; j < stepRows.length; j++) {
+          if (stepState[stepRows[j].id] !== "done") {
+            if (!nextActive) {
+              nextActive = stepRows[j];
+              applyRowState(stepRows[j], "active");
+            }
+          }
+        }
+        if (matchedIdx !== -1 && nextActive) {
+          label.textContent = nextActive.label;
+        }
+        updateCounter();
       },
       finish: function () {
         clearInterval(interval);
-        fill.style.width = "100%";
-        pct.textContent = "100%";
+        stepRows.forEach(function (row) { applyRowState(row, "done"); });
+        updateCounter();
       }
     };
   }
@@ -1194,7 +1251,7 @@
           renderResult(data);
         } catch (e) {
           console.error("renderResult failed", e, data);
-          renderError(e.message || String(e), "render");
+          renderError(e.message || String(e), "render", message);
         }
 
         scrollToEnd(true);
@@ -1203,7 +1260,7 @@
         clearTimeout(wokeTimer);
         pipeline.finish();
         if (pipeline.node.parentNode) pipeline.node.remove();
-        renderError(err.message || String(err), err.__kind || "server");
+        renderError(err.message || String(err), err.__kind || "server", message);
         scrollToEnd(true);
         refreshConfig();
       })
