@@ -37,15 +37,13 @@
   var credList      = $("credList");
   var settingsSave  = $("settingsSave");
 
-  var rlModal = $("rlModal");
-  var rlScrim = $("rlScrim");
-  var rlBody  = $("rlBody");
+  var underHoodBtn     = $("underHoodBtn");
+  var underHoodModal   = $("underHoodModal");
+  var underHoodScrim   = $("underHoodScrim");
+  var underHoodBody    = $("underHoodBody");
+  var underHoodRefresh = $("underHoodRefresh");
 
-  var monitorModal   = $("monitorModal");
-  var monitorScrim   = $("monitorScrim");
-  var monitorBody    = $("monitorBody");
-  var monitorBtn     = $("monitorBtn");
-  var monitorRefresh = $("monitorRefresh");
+  var builderOpenInChat = false;
 
   /* ---------------- state ---------------- */
 
@@ -145,6 +143,20 @@
     setupGate.hidden = ready || hasMessages;
     hero.classList.toggle("is-hidden", !ready || hasMessages);
 
+    if (!ready) {
+      builder.hidden = true;
+      builderToggle.hidden = true;
+    } else if (!hasMessages) {
+      builder.hidden = false;
+      builderToggle.hidden = true;
+      builderOpenInChat = false;
+    } else {
+      builder.hidden = !builderOpenInChat;
+      builderToggle.hidden = false;
+      builderToggle.setAttribute("aria-expanded", builderOpenInChat ? "true" : "false");
+      builderToggle.textContent = builderOpenInChat ? "Hide trip fields" : "Edit trip fields";
+    }
+
     composerWrap.classList.toggle("is-locked", !ready);
     input.disabled = !ready || busy;
     sendBtn.disabled = !ready || busy;
@@ -157,21 +169,20 @@
 
     if (data && data.ready) {
       statusBtn.setAttribute("data-state", "ok");
-      statusText.textContent = "API connected";
-      statusBtn.title = "All keys configured — open settings";
+      statusText.textContent = "Server connected";
+      statusBtn.title = "Keys configured — open settings";
     } else {
       statusBtn.setAttribute("data-state", "setup");
-      statusText.textContent = "No Live API";
-      statusBtn.title = "No API keys configured — open settings";
+      statusText.textContent = "API keys needed";
+      statusBtn.title = "Add your API keys to start planning";
 
       var labels = missing.map(function (name) {
         return (data.credentials[name] && data.credentials[name].label) || name;
       });
 
       gateSub.textContent = labels.length
-        ? "The server has no " + joinAnd(labels) + " configured, so the agents cannot run. Add " +
-          (labels.length === 1 ? "it" : "them") + " below to start planning."
-        : "The server has no API keys configured, so the agents cannot run.";
+        ? "Add your " + joinAnd(labels) + " below to start planning trips."
+        : "Add your API keys below to start planning trips.";
 
       renderCreds(gateCreds);
     }
@@ -377,45 +388,84 @@
 
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape" && !settingsModal.hidden) closeSettings();
-    if (e.key === "Escape" && rlModal && !rlModal.hidden) closeRlModal();
+    if (e.key === "Escape" && underHoodModal && !underHoodModal.hidden) closeUnderHoodModal();
   });
 
-  /* ---------------- RL stats modal ---------------- */
+  /* ---------------- under the hood modal (plain language diagnostics + stats) ---------------- */
 
-  function closeRlModal() {
-    if (!rlModal) return;
-    rlModal.hidden = true;
-    rlScrim.hidden = true;
+  function closeUnderHoodModal() {
+    if (!underHoodModal) return;
+    underHoodModal.hidden = true;
+    underHoodScrim.hidden = true;
   }
 
-  function openRlModal() {
-    if (!rlModal) return;
-    rlModal.hidden = false;
-    rlScrim.hidden = false;
-    rlBody.innerHTML = "";
-    rlBody.appendChild(el("p", "cred-loading", "Loading LinUCB policy stats…"));
+  function loadUnderHoodData() {
+    if (!underHoodBody) return;
+    underHoodBody.innerHTML = "";
+    underHoodBody.appendChild(el("p", "cred-loading", "Loading system notes..."));
 
-    fetch("/api/rl/stats", { cache: "no-store" })
-      .then(function (r) { return r.json(); })
-      .then(function (data) {
-        rlBody.innerHTML = "";
-        var meta = el(
-          "p",
-          "rl-modal-meta",
-          data.algorithm + " · α = " + data.alpha + " · Total pulls: " + (data.total_pulls || 0)
-        );
-        rlBody.appendChild(meta);
+    Promise.all([
+      fetch("/api/monitor", { cache: "no-store" }).then(function (r) { return r.json(); }).catch(function () { return null; }),
+      fetch("/api/rl/stats", { cache: "no-store" }).then(function (r) { return r.json(); }).catch(function () { return null; })
+    ]).then(function (results) {
+      var mon = results[0];
+      var rl = results[1];
+      underHoodBody.innerHTML = "";
 
+      if (mon) {
+        var rag = mon.rag || {};
+        var cfg = rag.config || {};
+        var counters = rag.counters || {};
+        var geo = mon.geo || {};
+        var base = (mon.eval_baseline || {}).hybrid_rrf || {};
+
+        var ragSec = el("div", "detail-section");
+        ragSec.appendChild(el("h4", "detail-heading", "Guide lookup and confidence check"));
+        ragSec.appendChild(el("p", "cred-hint", "Local travel guides are searched first. If the best match scores below the cutoff (" + cfg.dense_threshold + "), the planner falls back to web search."));
+        var ragPills = el("div", "timing-pills");
+        ragPills.appendChild(el("span", "timing-pill", "Minimum match score: " + cfg.dense_threshold));
+        ragPills.appendChild(el("span", "timing-pill", "Average match score: " + (rag.mean_observed_confidence != null ? rag.mean_observed_confidence : "none yet")));
+        ragPills.appendChild(el("span", "timing-pill", "Searches run: " + (counters.total_queries || 0)));
+        ragPills.appendChild(el("span", "timing-pill", "Offline guide hits: " + (counters.prebuilt_hits || 0)));
+        ragPills.appendChild(el("span", "timing-pill", "Fetched city guides: " + (counters.ondemand_hits || 0)));
+        ragPills.appendChild(el("span", "timing-pill", "Web fallbacks: " + (counters.tavily_fallbacks || 0)));
+        ragSec.appendChild(ragPills);
+        underHoodBody.appendChild(ragSec);
+
+        var geoSec = el("div", "detail-section");
+        geoSec.appendChild(el("h4", "detail-heading", "Map stop placement (" + (geo.max_radius_km || 50) + " km city check)"));
+        var geoPills = el("div", "timing-pills");
+        geoPills.appendChild(el("span", "timing-pill", "Places checked: " + (geo.lookups || 0)));
+        geoPills.appendChild(el("span", "timing-pill", "OpenStreetMap matches: " + (geo.nominatim_hits || 0)));
+        geoPills.appendChild(el("span", "timing-pill", "Photon matches: " + (geo.photon_hits || 0)));
+        geoPills.appendChild(el("span", "timing-pill", "ArcGIS matches: " + (geo.arcgis_hits || 0)));
+        geoPills.appendChild(el("span", "timing-pill", "Outside city radius skipped: " + (geo.radius_rejections || 0)));
+        geoSec.appendChild(geoPills);
+        underHoodBody.appendChild(geoSec);
+
+        var baseSec = el("div", "detail-section");
+        baseSec.appendChild(el("h4", "detail-heading", "Measured retrieval benchmark (" + ((mon.eval_baseline || {}).dataset || "test set") + ")"));
+        var basePills = el("div", "timing-pills");
+        basePills.appendChild(el("span", "timing-pill", "Top-5 recall: " + base.hit_at_5));
+        basePills.appendChild(el("span", "timing-pill", "Mean rank score: " + base.mrr_at_5));
+        basePills.appendChild(el("span", "timing-pill", "Median lookup time: " + base.mean_latency_ms + " ms"));
+        basePills.appendChild(el("span", "timing-pill", "Off-topic queries rejected: " + base.test_neg_rejected_rate));
+        baseSec.appendChild(basePills);
+        underHoodBody.appendChild(baseSec);
+      }
+
+      if (rl && rl.arms) {
+        var rlSec = el("div", "detail-section");
+        rlSec.appendChild(el("h4", "detail-heading", "How search weighting adapts from feedback"));
+        rlSec.appendChild(el("p", "cred-hint", "Each plan picks between keyword-heavy, meaning-heavy, or web-assisted guide search based on " + (rl.total_pulls || 0) + " past trips and user feedback."));
         var list = el("div", "rl-stats-list");
-        var arms = data.arms || {};
+        var arms = rl.arms || {};
         Object.keys(arms).forEach(function (name) {
           var info = arms[name];
           var row = el("div", "rl-arm-row");
           var top = el("div", "rl-arm-top");
-          top.appendChild(el("strong", null, name));
-          top.appendChild(
-            el("span", "rl-arm-metrics", info.pulls + " pulls · mean reward " + Number(info.mean_reward || 0).toFixed(3))
-          );
+          top.appendChild(el("strong", null, name.replace(/_/g, " ")));
+          top.appendChild(el("span", "rl-arm-metrics", info.pulls + " runs, score " + Number(info.mean_reward || 0).toFixed(2)));
           row.appendChild(top);
 
           var track = el("div", "rl-arm-track");
@@ -424,123 +474,29 @@
           fill.style.width = (info.pulls ? pct : 0) + "%";
           track.appendChild(fill);
           row.appendChild(track);
-
-          var cfg = info.config || {};
-          row.appendChild(
-            el(
-              "div",
-              "rl-arm-cfg",
-              "bm25=" + cfg.bm25_weight + " · dense=" + cfg.dense_weight + " · top_k=" + cfg.top_k + (cfg.force_tavily ? " · +Tavily" : "")
-            )
-          );
           list.appendChild(row);
         });
-        rlBody.appendChild(list);
-      })
-      .catch(function () {
-        rlBody.innerHTML = "";
-        rlBody.appendChild(el("p", "cred-loading", "Could not load RL stats."));
-      });
+        rlSec.appendChild(list);
+        underHoodBody.appendChild(rlSec);
+      }
+
+      if (!mon && !rl) {
+        underHoodBody.appendChild(el("p", "cred-loading", "Could not load system notes right now."));
+      }
+    });
   }
 
-  if ($("rlClose")) $("rlClose").addEventListener("click", closeRlModal);
-  if (rlScrim) rlScrim.addEventListener("click", closeRlModal);
-
-  /* ---------------- RAG calibration & live monitor modal ---------------- */
-
-  function closeMonitorModal() {
-    if (!monitorModal) return;
-    monitorModal.hidden = true;
-    monitorScrim.hidden = true;
+  function openUnderHoodModal() {
+    if (!underHoodModal) return;
+    underHoodModal.hidden = false;
+    underHoodScrim.hidden = false;
+    loadUnderHoodData();
   }
 
-  function loadMonitorData() {
-    if (!monitorBody) return;
-    monitorBody.innerHTML = "";
-    monitorBody.appendChild(el("p", "cred-loading", "Loading live calibration & telemetry…"));
-
-    fetch("/api/monitor", { cache: "no-store" })
-      .then(function (r) { return r.json(); })
-      .then(function (data) {
-        monitorBody.innerHTML = "";
-        var rag = data.rag || {};
-        var cfg = rag.config || {};
-        var counters = rag.counters || {};
-        var geo = data.geo || {};
-        var base = (data.eval_baseline || {}).hybrid_rrf || {};
-
-        var ragSec = el("div", "detail-section");
-        ragSec.appendChild(el("h4", "detail-heading", "🎯 Live RAG+ Calibration (" + (cfg.confidence_metric || "dense_cosine") + ")"));
-        var ragPills = el("div", "timing-pills");
-        ragPills.appendChild(el("span", "timing-pill", "Dense threshold: " + cfg.dense_threshold));
-        ragPills.appendChild(el("span", "timing-pill", "Mean score: " + (rag.mean_observed_confidence != null ? rag.mean_observed_confidence : "—")));
-        ragPills.appendChild(el("span", "timing-pill", "Queries: " + (counters.total_queries || 0)));
-        ragPills.appendChild(el("span", "timing-pill", "Prebuilt KB: " + (counters.prebuilt_hits || 0)));
-        ragPills.appendChild(el("span", "timing-pill", "On-Demand KB: " + (counters.ondemand_hits || 0)));
-        ragPills.appendChild(el("span", "timing-pill", "Tavily fallback: " + (counters.tavily_fallbacks || 0)));
-        ragPills.appendChild(el("span", "timing-pill", "Rejected (<thresh): " + (counters.below_threshold_count || 0)));
-        ragSec.appendChild(ragPills);
-        monitorBody.appendChild(ragSec);
-
-        var baseSec = el("div", "detail-section");
-        baseSec.appendChild(el("h4", "detail-heading", "📊 Verified Eval Baseline (" + ((data.eval_baseline || {}).dataset || "") + ")"));
-        var basePills = el("div", "timing-pills");
-        basePills.appendChild(el("span", "timing-pill", "Hit@5: " + base.hit_at_5));
-        basePills.appendChild(el("span", "timing-pill", "MRR@5: " + base.mrr_at_5));
-        basePills.appendChild(el("span", "timing-pill", "Mean latency: " + base.mean_latency_ms + " ms"));
-        basePills.appendChild(el("span", "timing-pill", "In-KB kept: " + base.in_kb_kept_rate));
-        basePills.appendChild(el("span", "timing-pill", "Cal neg rejected: " + base.cal_neg_rejected_rate));
-        basePills.appendChild(el("span", "timing-pill", "Test neg rejected: " + base.test_neg_rejected_rate));
-        baseSec.appendChild(basePills);
-        monitorBody.appendChild(baseSec);
-
-        var geoSec = el("div", "detail-section");
-        geoSec.appendChild(el("h4", "detail-heading", "📍 Geocode Providers & " + (geo.max_radius_km || 50) + " km Guard"));
-        var geoPills = el("div", "timing-pills");
-        geoPills.appendChild(el("span", "timing-pill", "Lookups: " + (geo.lookups || 0)));
-        geoPills.appendChild(el("span", "timing-pill", "Nominatim: " + (geo.nominatim_hits || 0)));
-        geoPills.appendChild(el("span", "timing-pill", "Photon: " + (geo.photon_hits || 0)));
-        geoPills.appendChild(el("span", "timing-pill", "ArcGIS: " + (geo.arcgis_hits || 0)));
-        geoPills.appendChild(el("span", "timing-pill", "Radius rejected: " + (geo.radius_rejections || 0)));
-        geoSec.appendChild(geoPills);
-        monitorBody.appendChild(geoSec);
-
-        var recent = rag.recent || [];
-        var recSec = el("div", "detail-section");
-        recSec.appendChild(el("h4", "detail-heading", "🕒 Recent Retrievals"));
-        if (!recent.length) {
-          recSec.appendChild(el("p", "cred-hint", "No live queries recorded yet in this server process. Run a trip to populate telemetry."));
-        } else {
-          var list = el("div", "rl-stats-list");
-          recent.slice(0, 10).forEach(function (ev) {
-            var row = el("div", "rl-arm-row");
-            var top = el("div", "rl-arm-top");
-            top.appendChild(el("strong", null, ev.destination + " (" + ev.source_mode + ")"));
-            top.appendChild(el("span", "rl-arm-metrics", "score=" + ev.confidence + " vs " + ev.threshold + (ev.passed_calibration ? " · KEPT" : " · FALLBACK")));
-            row.appendChild(top);
-            list.appendChild(row);
-          });
-          recSec.appendChild(list);
-        }
-        monitorBody.appendChild(recSec);
-      })
-      .catch(function () {
-        monitorBody.innerHTML = "";
-        monitorBody.appendChild(el("p", "cred-loading", "Could not load monitor telemetry."));
-      });
-  }
-
-  function openMonitorModal() {
-    if (!monitorModal) return;
-    monitorModal.hidden = false;
-    monitorScrim.hidden = false;
-    loadMonitorData();
-  }
-
-  if (monitorBtn) monitorBtn.addEventListener("click", openMonitorModal);
-  if (monitorRefresh) monitorRefresh.addEventListener("click", loadMonitorData);
-  if ($("monitorClose")) $("monitorClose").addEventListener("click", closeMonitorModal);
-  if (monitorScrim) monitorScrim.addEventListener("click", closeMonitorModal);
+  if (underHoodBtn) underHoodBtn.addEventListener("click", openUnderHoodModal);
+  if (underHoodRefresh) underHoodRefresh.addEventListener("click", loadUnderHoodData);
+  if ($("underHoodClose")) $("underHoodClose").addEventListener("click", closeUnderHoodModal);
+  if (underHoodScrim) underHoodScrim.addEventListener("click", closeUnderHoodModal);
 
   /* ============================================================
      message rendering
@@ -736,16 +692,16 @@
 
     if (result.rl && result.rl.decision_id) {
       var rlBar = el("div", "card-rl");
-      var policyBtn = el("button", "rl-badge-btn", "Bandit policy: " + result.rl.arm + " · View stats");
+      var policyBtn = el("button", "rl-badge-btn", "Was this itinerary helpful?");
       policyBtn.type = "button";
-      policyBtn.title = "Inspect LinUCB contextual bandit statistics";
-      policyBtn.addEventListener("click", openRlModal);
+      policyBtn.title = "See how guide sources and feedback weighting work";
+      policyBtn.addEventListener("click", openUnderHoodModal);
       rlBar.appendChild(policyBtn);
 
       var rlActions = el("div", "rl-actions");
-      var upBtn = el("button", "rl-btn", "👍 Helpful");
+      var upBtn = el("button", "rl-btn", "Helpful");
       upBtn.type = "button";
-      var downBtn = el("button", "rl-btn", "👎 Needs work");
+      var downBtn = el("button", "rl-btn", "Needs work");
       downBtn.type = "button";
 
       function sendVote(rating, chosenBtn) {
@@ -1098,10 +1054,18 @@
     if (busy) return;
 
     var message = String(text == null ? input.value : text).trim();
-    if (!message) return;
+    if (!message && $("fTo").value.trim()) {
+      message = composePromptFromFields();
+    }
+    if (!message) {
+      toast("Enter a destination or describe your trip first.");
+      if ($("fTo") && !builder.hidden) $("fTo").focus();
+      else input.focus();
+      return;
+    }
 
     if (!isReady()) {
-      toast("No live API — add your keys first.");
+      toast("Add your API keys to start planning.");
       updateEmptyState();
       return;
     }
@@ -1263,23 +1227,7 @@
 
   var builderToggle = $("builderToggle");
 
-  builderToggle.addEventListener("click", function () {
-    var show = builder.hidden;
-    builder.hidden = !show;
-    builderToggle.classList.toggle("is-on", show);
-    if (show) $("fFrom").focus();
-  });
-
-  document.querySelectorAll("#interestChips .chip").forEach(function (chip) {
-    chip.addEventListener("click", function () { chip.classList.toggle("on"); });
-  });
-
-  $("builderClear").addEventListener("click", function () {
-    ["fFrom", "fTo", "fDate", "fDays", "fPeople", "fBudget"].forEach(function (id) { $(id).value = ""; });
-    document.querySelectorAll("#interestChips .chip").forEach(function (c) { c.classList.remove("on"); });
-  });
-
-  $("builderApply").addEventListener("click", function () {
+  function composePromptFromFields() {
     var from    = $("fFrom").value.trim();
     var to      = $("fTo").value.trim();
     var date    = $("fDate").value;
@@ -1292,11 +1240,7 @@
       interests.push(c.getAttribute("data-value"));
     });
 
-    if (!to) {
-      toast("Add a destination first.");
-      $("fTo").focus();
-      return;
-    }
+    if (!to) return "";
 
     var parts = ["Plan a"];
     if (days) parts.push(days + " day");
@@ -1314,12 +1258,34 @@
     if (budget) parts.push("with a budget of " + budget);
     if (interests.length) parts.push("focused on " + interests.join(", "));
 
-    var sentence = parts.join(" ") + ". Find flights, hotels, the weather outlook and a day-by-day itinerary.";
+    return parts.join(" ") + ". Find flights, hotels, the weather outlook and a day-by-day itinerary.";
+  }
+
+  builderToggle.addEventListener("click", function () {
+    builderOpenInChat = !builderOpenInChat;
+    updateEmptyState();
+    if (builderOpenInChat) $("fFrom").focus();
+  });
+
+  document.querySelectorAll("#interestChips .chip").forEach(function (chip) {
+    chip.addEventListener("click", function () { chip.classList.toggle("on"); });
+  });
+
+  $("builderClear").addEventListener("click", function () {
+    ["fFrom", "fTo", "fDate", "fDays", "fPeople", "fBudget"].forEach(function (id) { $(id).value = ""; });
+    document.querySelectorAll("#interestChips .chip").forEach(function (c) { c.classList.remove("on"); });
+  });
+
+  $("builderApply").addEventListener("click", function () {
+    var sentence = composePromptFromFields();
+    if (!sentence) {
+      toast("Add a destination first.");
+      $("fTo").focus();
+      return;
+    }
 
     input.value = sentence;
     autosize();
-    builder.hidden = true;
-    builderToggle.classList.remove("is-on");
     input.focus();
   });
 
@@ -1328,7 +1294,7 @@
   initTheme();
   updateEmptyState();
   refreshConfig().then(function () {
-    if (isReady()) input.focus();
+    if (isReady() && window.innerWidth > 900) input.focus({ preventScroll: true });
   });
   setInterval(refreshConfig, 60000);
   autosize();
