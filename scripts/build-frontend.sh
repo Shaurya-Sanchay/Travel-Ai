@@ -12,6 +12,7 @@ rm -rf "$DIST"
 mkdir -p "$DIST/static"
 
 cp "$ROOT/frontend/templates/index.html" "$DIST/index.html"
+cp "$ROOT/frontend/static/404.html" "$DIST/404.html"
 cp -r "$ROOT/frontend/static/." "$DIST/static/"
 
 echo "built dist/:"

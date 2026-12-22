@@ -10,17 +10,14 @@
   <meta property="og:title" content="TravelAI — Route and Itinerary Planner" />
   <meta property="og:description" content="Plan flights, stays, seasonal weather, cited guide notes, and a day-by-day route map." />
   <meta property="og:type" content="website" />
+  <meta property="og:image" content="/static/og-image.png" />
+  <meta name="twitter:card" content="summary_large_image" />
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&display=swap" rel="stylesheet" />
-  <link
-    rel="stylesheet"
-    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
-    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
-    crossorigin=""
-  />
-  <link rel="stylesheet" href="/static/css/styles.css?v=3" />
+  <link rel="stylesheet" href="/static/css/styles.css?v=4" />
 </head>
 <body>
   <a class="skip-link" href="#mainContent">Skip to planner</a>
@@ -30,12 +27,12 @@
 
       <header class="topbar">
         <a class="brand" href="/">
-          <span class="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="5" cy="17" r="2.5"/>
-              <circle cx="12" cy="8" r="2.5"/>
-              <circle cx="19" cy="13" r="2.5"/>
-              <path d="M7.1 15.5 10.2 9.8M14.1 9.4l3.1 2.4"/>
+          <span class="brand-glyph" aria-hidden="true">
+            <svg viewBox="0 0 36 20" fill="none">
+              <path d="M4 15 C10 15, 12 5, 18 6.5 C24 8, 26 13, 32 5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+              <circle cx="4" cy="15" r="2.6" fill="#D7263D"/>
+              <circle cx="18" cy="6.5" r="2.6" fill="#F2A900"/>
+              <circle cx="32" cy="5" r="2.6" fill="#1B998B"/>
             </svg>
           </span>
           <span class="brand-wordmark">
@@ -75,7 +72,8 @@
 
           <h2>Add your API keys to start planning</h2>
           <p class="gate-sub" id="gateSub">
-            The planner needs a model key before it can run. Enter your keys below for this browser session.
+            TravelAI generates flights, stays, and itineraries using your language model key.
+            Add it below for this browser session.
           </p>
 
           <div class="gate-creds" id="gateCreds"></div>
@@ -135,29 +133,41 @@
                 <div class="builder-grid">
                   <label class="field">
                     <span>From</span>
-                    <input type="text" id="fFrom" placeholder="Dhaka" autocomplete="off" />
+                    <input type="text" id="fFrom" placeholder="Dhaka" autocomplete="off" inputmode="text" />
                   </label>
                   <label class="field">
                     <span>To</span>
-                    <input type="text" id="fTo" placeholder="Tokyo" autocomplete="off" />
+                    <input type="text" id="fTo" placeholder="Tokyo" autocomplete="off" inputmode="text" required />
                   </label>
                   <label class="field">
                     <span>Dates</span>
-                    <input type="date" id="fDate" />
+                    <input type="date" id="fDate" autocomplete="off" />
                   </label>
                   <label class="field">
                     <span>Days</span>
-                    <input type="number" id="fDays" min="1" max="60" placeholder="7" />
+                    <input type="number" id="fDays" min="1" max="60" placeholder="7" inputmode="numeric" autocomplete="off" />
                   </label>
                   <label class="field">
                     <span>People</span>
-                    <input type="number" id="fPeople" min="1" max="20" placeholder="2" />
+                    <input type="number" id="fPeople" min="1" max="20" placeholder="2" inputmode="numeric" autocomplete="off" />
                   </label>
-                  <label class="field">
-                    <span>Budget</span>
-                    <input type="text" id="fBudget" placeholder="$2000" autocomplete="off" />
-                  </label>
+                  <div class="field">
+                    <label class="field-span" for="fBudget">Budget</label>
+                    <div class="budget-group">
+                      <select id="fCurrency" aria-label="Currency">
+                        <option value="USD">USD</option>
+                        <option value="EUR">EUR</option>
+                        <option value="GBP">GBP</option>
+                        <option value="INR">INR</option>
+                        <option value="JPY">JPY</option>
+                        <option value="SGD">SGD</option>
+                        <option value="BDT">BDT</option>
+                      </select>
+                      <input type="text" id="fBudget" placeholder="2000" inputmode="decimal" autocomplete="off" />
+                    </div>
+                  </div>
                 </div>
+                <p class="fields-error" id="fieldsError" role="alert" hidden></p>
 
                 <div class="builder-meta-row">
                   <div class="builder-interests">
@@ -195,22 +205,22 @@
           <div class="examples-block">
             <h2 class="examples-title">Start from an example</h2>
             <div class="suggestions" id="suggestions" aria-label="Example trips">
-              <button class="suggestion" type="button" data-prompt="Plan a 7 day Japan trip from Dhaka in April with a mid-range budget, focused on food and temples.">
+              <button class="suggestion" type="button" data-from="Dhaka" data-to="Japan" data-days="7" data-people="2" data-currency="USD" data-budget="2000" data-interests="food,history" data-prompt="Plan a 7 day Japan trip from Dhaka in April with a mid-range budget, focused on food and temples.">
                 <img class="suggestion-thumb" src="/static/img/example-japan.jpg" alt="Kiyomizu-dera temple in Kyoto, Japan" width="56" height="56" />
                 <strong class="suggestion-dest">Japan</strong>
                 <span class="suggestion-detail">7 days from Dhaka in April, food and temples</span>
               </button>
-              <button class="suggestion" type="button" data-prompt="I want a 5 day Paris trip in July from Delhi. Find flights, hotels near the centre and an itinerary under $2000.">
+              <button class="suggestion" type="button" data-from="Delhi" data-to="Paris" data-days="5" data-people="2" data-currency="USD" data-budget="2000" data-interests="history,food" data-prompt="I want a 5 day Paris trip in July from Delhi. Find flights, hotels near the centre and an itinerary under $2000.">
                 <img class="suggestion-thumb" src="/static/img/example-paris.jpg" alt="Paris skyline with the Eiffel Tower and Seine bridges" width="56" height="56" />
                 <strong class="suggestion-dest">Paris</strong>
                 <span class="suggestion-detail">5 days in July from Delhi, central stays under $2000</span>
               </button>
-              <button class="suggestion" type="button" data-prompt="Plan a 4 day beach getaway to Bali from Singapore next month for two people, relaxed pace.">
+              <button class="suggestion" type="button" data-from="Singapore" data-to="Bali" data-days="4" data-people="2" data-currency="USD" data-budget="1200" data-interests="nature,relaxation" data-prompt="Plan a 4 day beach getaway to Bali from Singapore next month for two people, relaxed pace.">
                 <img class="suggestion-thumb" src="/static/img/example-bali.jpg" alt="Coastal sea temple at Tanah Lot in Bali" width="56" height="56" />
                 <strong class="suggestion-dest">Bali</strong>
                 <span class="suggestion-detail">4 days from Singapore, two travellers, relaxed pace</span>
               </button>
-              <button class="suggestion" type="button" data-prompt="Plan a 10 day Europe rail trip from London covering Amsterdam, Berlin and Prague on a backpacker budget.">
+              <button class="suggestion" type="button" data-from="London" data-to="Amsterdam, Berlin and Prague" data-days="10" data-people="1" data-currency="EUR" data-budget="1500" data-interests="history,food" data-prompt="Plan a 10 day Europe rail trip from London covering Amsterdam, Berlin and Prague on a backpacker budget.">
                 <img class="suggestion-thumb" src="/static/img/example-europe.jpg" alt="Charles Bridge and Prague Castle at sunrise" width="56" height="56" />
                 <strong class="suggestion-dest">Europe by rail</strong>
                 <span class="suggestion-detail">10 days from London across Amsterdam, Berlin, and Prague</span>
@@ -228,6 +238,7 @@
 
         <footer class="composer-attribution">
           <span>
+            Built by Shaurya (<a href="https://github.com/Shaurya-Sanchay/Travel-Ai" target="_blank" rel="noopener">GitHub</a>).
             Guides from <a href="https://en.wikivoyage.org/" target="_blank" rel="noopener">Wikivoyage</a> (<a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>),
             map data &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors,
             photos via <a href="https://commons.wikimedia.org/" target="_blank" rel="noopener">Wikimedia Commons</a> (Martin Falbisoner, Yann Caradec, Grayswoodsurrey, Moyan Brenn).
@@ -284,13 +295,8 @@
   <!-- toast -->
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="/static/js/markdown.js"></script>
-  <script
-    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
-    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
-    crossorigin=""
-  ></script>
-  <script src="/static/js/map.js?v=3"></script>
-  <script src="/static/js/app.js?v=3"></script>
+  <script src="/static/js/markdown.js?v=4"></script>
+  <script src="/static/js/map.js?v=4"></script>
+  <script src="/static/js/app.js?v=4"></script>
 </body>
 </html>

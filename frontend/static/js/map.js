@@ -110,6 +110,57 @@
     container.appendChild(empty);
   }
 
+  var LEAFLET_CSS = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
+  var LEAFLET_CSS_HASH = "sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=";
+  var LEAFLET_JS  = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
+  var LEAFLET_JS_HASH = "sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=";
+
+  var leafletPromise = null;
+
+  function ensureLeafletLoaded() {
+    if (typeof window.L !== "undefined") {
+      return Promise.resolve(window.L);
+    }
+    if (leafletPromise) return leafletPromise;
+
+    leafletPromise = new Promise(function (resolve, reject) {
+      if (!document.querySelector('link[data-leaflet-css]')) {
+        var link = document.createElement("link");
+        link.rel = "stylesheet";
+        link.href = LEAFLET_CSS;
+        link.integrity = LEAFLET_CSS_HASH;
+        link.crossOrigin = "";
+        link.setAttribute("data-leaflet-css", "1");
+        document.head.appendChild(link);
+      }
+
+      var existingScript = document.querySelector('script[data-leaflet-js]');
+      if (existingScript) {
+        existingScript.addEventListener("load", function () { resolve(window.L); });
+        existingScript.addEventListener("error", function () { reject(new Error("Leaflet failed to load")); });
+        return;
+      }
+
+      var script = document.createElement("script");
+      script.src = LEAFLET_JS;
+      script.integrity = LEAFLET_JS_HASH;
+      script.crossOrigin = "";
+      script.async = true;
+      script.setAttribute("data-leaflet-js", "1");
+      script.addEventListener("load", function () {
+        if (window.L) resolve(window.L);
+        else reject(new Error("Leaflet loaded without global L"));
+      });
+      script.addEventListener("error", function () {
+        leafletPromise = null;
+        reject(new Error("Could not load map library"));
+      });
+      document.head.appendChild(script);
+    });
+
+    return leafletPromise;
+  }
+
   function renderMap(container, rawPoints, opts) {
     container.innerHTML = "";
     opts = opts || {};
@@ -129,29 +180,17 @@
       );
       return {
         invalidateSize: function () {},
+        getPoints: function () { return points.slice(); },
         destroy: function () {}
       };
     }
 
-    if (typeof window.L === "undefined") {
-      renderEmptyState(container, "Map library unavailable", "The map stylesheet or script could not load. Check your network connection and refresh.");
-      return {
-        invalidateSize: function () {},
-        destroy: function () {}
-      };
-    }
-
-    var L = window.L;
     var destroyed = false;
+    var map = null;
     var entries = [];
-    var routesByDay = {};
-    var pillButtons = [];
-    var activeDay = null;
-    var seenDays = [];
-
     var toolbar = el("div", "map-toolbar");
     var dayPills = el("div", "map-day-pills");
-    var countLabel = el("span", "map-count", "");
+    var countLabel = el("span", "map-count", "Loading map...");
     toolbar.appendChild(dayPills);
     toolbar.appendChild(countLabel);
     container.appendChild(toolbar);
@@ -162,14 +201,21 @@
     var stopList = el("div", "map-stops-list");
     container.appendChild(stopList);
 
-    var map = L.map(canvas, { scrollWheelZoom: false });
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 19,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors'
-    }).addTo(map);
-    if (!points.length) {
-      map.setView([20, 0], 2);
-    }
+    function mountWithLeaflet(L) {
+      if (destroyed) return;
+      var routesByDay = {};
+      var pillButtons = [];
+      var activeDay = null;
+      var seenDays = [];
+
+      map = L.map(canvas, { scrollWheelZoom: false });
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 19,
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors'
+      }).addTo(map);
+      if (!points.length) {
+        map.setView([20, 0], 2);
+      }
 
     function haversineKm(aLat, aLng, bLat, bLng) {
       var R = 6371;
@@ -291,15 +337,30 @@
         var show = targetDay === null || entry.day === targetDay;
         if (show) {
           if (!map.hasLayer(entry.marker)) entry.marker.addTo(map);
-          entry.chip.hidden = false;
+          entry.row.hidden = false;
           visible.push(entry);
         } else {
           if (map.hasLayer(entry.marker)) map.removeLayer(entry.marker);
-          entry.chip.hidden = true;
+          entry.row.hidden = true;
         }
       });
 
       fitEntries(visible);
+    }
+
+    function setHighlighted(targetEntry, on) {
+      entries.forEach(function (e) {
+        var active = on && e === targetEntry;
+        e.row.classList.toggle("is-highlighted", active);
+        var mEl = e.marker && e.marker.getElement ? e.marker.getElement() : null;
+        if (mEl) {
+          var pin = mEl.querySelector(".map-pin");
+          if (pin) pin.classList.toggle("is-highlighted", active);
+        }
+        if (e.marker && e.marker.setZIndexOffset) {
+          e.marker.setZIndexOffset(active ? 800 : 0);
+        }
+      });
     }
 
     function addPoint(pt, shouldFit) {
@@ -323,6 +384,9 @@
         marker.addTo(map);
       }
 
+      var row = el("div", "map-stop-row");
+      row.hidden = !(activeDay === null || activeDay === dayNum);
+
       var chip = el("button", "map-stop-chip");
       chip.type = "button";
       var dot = el("span", "map-stop-dot");
@@ -330,17 +394,39 @@
       chip.appendChild(dot);
       chip.appendChild(el("span", "map-stop-day", "Day " + dayNum));
       chip.appendChild(el("span", "map-stop-name", pt.name));
-      chip.hidden = !(activeDay === null || activeDay === dayNum);
+      row.appendChild(chip);
+
+      var gmaps = el("a", "map-stop-gmaps", "Google Maps");
+      gmaps.href = "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(pt.lat + "," + pt.lng);
+      gmaps.target = "_blank";
+      gmaps.rel = "noopener";
+      gmaps.setAttribute("aria-label", "Open " + (pt.name || "stop") + " in Google Maps");
+      row.appendChild(gmaps);
+
+      stopList.appendChild(row);
+
+      var entry = { point: pt, marker: marker, row: row, chip: chip, day: dayNum };
+      entries.push(entry);
+
+      chip.addEventListener("mouseenter", function () { setHighlighted(entry, true); });
+      chip.addEventListener("mouseleave", function () { setHighlighted(entry, false); });
+      chip.addEventListener("focus", function () { setHighlighted(entry, true); });
+      chip.addEventListener("blur", function () { setHighlighted(entry, false); });
       chip.addEventListener("click", function () {
         if (!map.hasLayer(marker)) {
           selectDay(null);
         }
+        setHighlighted(entry, true);
         map.setView([pt.lat, pt.lng], Math.max(map.getZoom(), 14), { animate: true });
         marker.openPopup();
       });
-      stopList.appendChild(chip);
 
-      entries.push({ point: pt, marker: marker, chip: chip, day: dayNum });
+      marker.on("click", function () {
+        setHighlighted(entry, true);
+        if (row.scrollIntoView) {
+          row.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+      });
 
       if (seenDays.indexOf(dayNum) === -1) {
         seenDays.push(dayNum);
@@ -402,15 +488,39 @@
       });
     }
 
+    }
+
+    ensureLeafletLoaded()
+      .then(mountWithLeaflet)
+      .catch(function () {
+        if (destroyed) return;
+        renderEmptyState(
+          container,
+          "Map library unavailable",
+          "Could not load the interactive map script. Check your connection and click the Map tab again."
+        );
+      });
+
     return {
       invalidateSize: function () {
-        if (destroyed) return;
+        if (destroyed || !map) return;
         map.invalidateSize();
-        fitEntries(entries.filter(function (e) { return map.hasLayer(e.marker); }));
+        var visibleEntries = entries.filter(function (e) { return map.hasLayer(e.marker); });
+        if (visibleEntries.length === 1) {
+          map.setView([visibleEntries[0].point.lat, visibleEntries[0].point.lng], 14);
+        } else if (visibleEntries.length > 1 && window.L) {
+          var bounds = window.L.latLngBounds(visibleEntries.map(function (e) {
+            return [e.point.lat, e.point.lng];
+          }));
+          map.fitBounds(bounds, { padding: [36, 36], maxZoom: 15 });
+        }
+      },
+      getPoints: function () {
+        return entries.length ? entries.map(function (e) { return e.point; }) : points.slice();
       },
       destroy: function () {
         destroyed = true;
-        map.remove();
+        if (map) map.remove();
       }
     };
   }

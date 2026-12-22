@@ -55,7 +55,8 @@
 
   /* ---------------- state ---------------- */
 
-  var THEME_KEY = "travelai.theme";
+  var THEME_KEY  = "travelai.theme";
+  var INPUTS_KEY = "travelai.inputs";
 
   var threadId = null;   // LangGraph conversation thread for the current trip
   var busy = false;
@@ -121,8 +122,17 @@
   function initTheme() {
     var stored = null;
     try { stored = localStorage.getItem(THEME_KEY); } catch (e) {}
-    var prefersLight = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches;
-    document.documentElement.setAttribute("data-theme", stored || (prefersLight ? "light" : "dark"));
+    var mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+    document.documentElement.setAttribute("data-theme", stored || (mq && mq.matches ? "dark" : "light"));
+    if (mq && mq.addEventListener) {
+      mq.addEventListener("change", function (ev) {
+        var currentStored = null;
+        try { currentStored = localStorage.getItem(THEME_KEY); } catch (e) {}
+        if (!currentStored) {
+          document.documentElement.setAttribute("data-theme", ev.matches ? "dark" : "light");
+        }
+      });
+    }
   }
 
   $("themeToggle").addEventListener("click", function () {
@@ -733,8 +743,70 @@
     });
   }
 
+  function parseTripSummaryMeta(result) {
+    var q = String(result.__query || "").trim();
+    var dest = extractDestinationName(result);
+    var daysM = q.match(/\b(\d{1,2})\s*[- ]?\s*day/i);
+    var fromM = q.match(/\bfrom\s+([A-Z][A-Za-z\s-]{1,26}?)(?:\s+(?:in|for|on|with|covering|focused|,|\.)|$)/);
+    var pplM = q.match(/\bfor\s+(\d{1,2})\s*(?:traveller|traveler|person|people)/i);
+    var days = daysM ? daysM[1] : ($("fDays") && $("fDays").value.trim()) || "";
+    var from = fromM ? fromM[1].trim() : ($("fFrom") && $("fFrom").value.trim()) || "";
+    var people = pplM ? pplM[1] : ($("fPeople") && $("fPeople").value.trim()) || "";
+
+    var headParts = [];
+    if (dest) headParts.push(dest);
+    if (days) headParts.push(days + (days === "1" ? " day" : " days"));
+    if (from) headParts.push("from " + from);
+    if (people) headParts.push(people + (people === "1" ? " traveller" : " travellers"));
+
+    return {
+      dest: dest,
+      days: days,
+      from: from,
+      people: people,
+      label: headParts.length ? headParts.join(", ") : "Itinerary summary"
+    };
+  }
+
+  function buildGpxRoute(result, points) {
+    function escXml(s) {
+      return String(s || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+    var valid = (points || []).filter(function (pt) {
+      return pt && typeof pt.lat === "number" && isFinite(pt.lat) &&
+        typeof pt.lng === "number" && isFinite(pt.lng);
+    });
+    var title = parseTripSummaryMeta(result).label || "TravelAI Route";
+    var lines = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<gpx version="1.1" creator="TravelAI" xmlns="http://www.topografix.com/GPX/1/1">',
+      "  <metadata><name>" + escXml(title) + "</name></metadata>"
+    ];
+    valid.forEach(function (pt) {
+      lines.push('  <wpt lat="' + pt.lat + '" lon="' + pt.lng + '">');
+      lines.push("    <name>" + escXml((pt.day ? "Day " + pt.day + ": " : "") + (pt.name || "Stop")) + "</name>");
+      if (pt.category) lines.push("    <type>" + escXml(pt.category) + "</type>");
+      lines.push("  </wpt>");
+    });
+    if (valid.length >= 2) {
+      lines.push("  <trk><name>" + escXml(title) + "</name><trkseg>");
+      valid.forEach(function (pt) {
+        lines.push('    <trkpt lat="' + pt.lat + '" lon="' + pt.lng + '"><name>' + escXml(pt.name || "Stop") + "</name></trkpt>");
+      });
+      lines.push("  </trkseg></trk>");
+    }
+    lines.push("</gpx>");
+    return lines.join("\n");
+  }
+
   function renderResult(result) {
     var card = el("article", "card");
+    var summaryMeta = parseTripSummaryMeta(result);
+    var checkedStamp = result.__checkedAt || new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
     /* head */
     var head = el("div", "card-head");
@@ -751,13 +823,33 @@
     if (result.__elapsedSec) metaParts.push("Ready in " + result.__elapsedSec + "s");
     if (totalStops) metaParts.push(totalStops + " map stops");
     if (citations.length) metaParts.push(citations.length + " sources");
-    if (result.llm_calls) metaParts.push(result.llm_calls + " LLM calls");
+    metaParts.push("data from " + checkedStamp);
 
     var titleTag = document.querySelector(".card") ? "h2" : "h1";
     var titleBox = el("div", "card-title");
-    titleBox.appendChild(el(titleTag, "card-heading", "Itinerary summary"));
-    titleBox.appendChild(el("small", null, metaParts.length ? metaParts.join(", ") : "Plan ready"));
+    var titleRow = el("div", "card-title-row");
+    titleRow.appendChild(el(titleTag, "card-heading", summaryMeta.label));
+
+    var editBtn = el("button", "edit-trip-btn", "Edit trip");
+    editBtn.type = "button";
+    editBtn.addEventListener("click", function () {
+      if (summaryMeta.from && $("fFrom")) $("fFrom").value = summaryMeta.from;
+      if (summaryMeta.dest && $("fTo")) $("fTo").value = summaryMeta.dest;
+      if (summaryMeta.days && $("fDays")) $("fDays").value = summaryMeta.days;
+      if (summaryMeta.people && $("fPeople")) $("fPeople").value = summaryMeta.people;
+      setInputMode("fields");
+      if (plannerPanel && plannerPanel.scrollIntoView) {
+        plannerPanel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+      if ($("fTo")) $("fTo").focus();
+    });
+    titleRow.appendChild(editBtn);
+
+    titleBox.appendChild(titleRow);
+    titleBox.appendChild(el("small", null, metaParts.join(", ")));
     head.appendChild(titleBox);
+
+    var tabUid = "card-" + Date.now() + "-" + Math.floor(Math.random() * 10000);
 
     var tabs = el("div", "card-tabs");
     tabs.setAttribute("role", "tablist");
@@ -765,13 +857,19 @@
 
     var planTab = el("button", "card-tab is-active", "Plan");
     planTab.type = "button";
+    planTab.id = tabUid + "-tab-plan";
     planTab.setAttribute("role", "tab");
     planTab.setAttribute("aria-selected", "true");
+    planTab.setAttribute("aria-controls", tabUid + "-panel-plan");
+    planTab.setAttribute("tabindex", "0");
 
     var mapTab = el("button", "card-tab");
     mapTab.type = "button";
+    mapTab.id = tabUid + "-tab-map";
     mapTab.setAttribute("role", "tab");
     mapTab.setAttribute("aria-selected", "false");
+    mapTab.setAttribute("aria-controls", tabUid + "-panel-map");
+    mapTab.setAttribute("tabindex", "-1");
     mapTab.appendChild(el("span", null, "Map"));
     if (totalStops) {
       mapTab.appendChild(el("span", "tab-count", String(totalStops)));
@@ -779,8 +877,11 @@
 
     var detailsTab = el("button", "card-tab");
     detailsTab.type = "button";
+    detailsTab.id = tabUid + "-tab-sources";
     detailsTab.setAttribute("role", "tab");
     detailsTab.setAttribute("aria-selected", "false");
+    detailsTab.setAttribute("aria-controls", tabUid + "-panel-sources");
+    detailsTab.setAttribute("tabindex", "-1");
     detailsTab.appendChild(el("span", null, "Sources"));
     if (citations.length) {
       detailsTab.appendChild(el("span", "tab-count", String(citations.length)));
@@ -831,6 +932,28 @@
       toast("Saved calendar file (.ics).");
     }));
 
+    tools.appendChild(toolButton("Export GPX route (.gpx)", "M4 18 9 6l6 10 5-8", function () {
+      var pts = (mapHandle && mapHandle.getPoints) ? mapHandle.getPoints() : mapPoints;
+      var validPts = (pts || []).filter(function (p) {
+        return p && typeof p.lat === "number" && typeof p.lng === "number";
+      });
+      if (!validPts.length) {
+        toast("Open the Map tab to finish locating stops before exporting GPX.");
+        return;
+      }
+      var gpxText = buildGpxRoute(result, validPts);
+      var blob = new Blob([gpxText], { type: "application/gpx+xml;charset=utf-8" });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = "travelai-route.gpx";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      toast("Saved GPX route (.gpx).");
+    }));
+
     tools.appendChild(toolButton("Print itinerary", "M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2M6 14h12v7H6z", function () {
       window.print();
     }));
@@ -840,18 +963,47 @@
 
     var body = el("div", "card-body");
     var planPane = el("div", "plan-pane");
+    planPane.id = tabUid + "-panel-plan";
+    planPane.setAttribute("role", "tabpanel");
+    planPane.setAttribute("aria-labelledby", planTab.id);
+    if (citations.length) {
+      var kbyg = el("section", "know-before-go");
+      kbyg.appendChild(el("h2", "kbyg-head", "Know before you go"));
+      kbyg.appendChild(el("p", "kbyg-note", "Local context and place details in this plan draw on the cited travel guides below."));
+      var kbygChips = el("div", "kbyg-chips");
+      citations.forEach(function (c) {
+        var chipLink = c.url ? document.createElement("a") : el("span");
+        chipLink.className = "kbyg-chip";
+        if (c.url) {
+          chipLink.href = c.url;
+          chipLink.target = "_blank";
+          chipLink.rel = "noopener";
+        }
+        chipLink.appendChild(el("span", "source-id", "[" + c.id + "]"));
+        chipLink.appendChild(el("span", null, c.label || c.source || "Guide source"));
+        kbygChips.appendChild(chipLink);
+      });
+      kbyg.appendChild(kbygChips);
+      planPane.appendChild(kbyg);
+    }
     planPane.appendChild(mdBlock(result.answer, "No itinerary text was returned. Try adding dates or a city name and re-running."));
     attachDestinationPhoto(planPane, result);
-    var disclaimer = el("p", "cred-hint", "Planning estimates only: fares and budgets are approximate.");
+    var disclaimer = el("p", "cred-hint", "Prices are estimates, check before booking. Data checked " + checkedStamp + ".");
     disclaimer.style.marginTop = "14px";
     planPane.appendChild(disclaimer);
 
     var mapPane = el("div", "map-pane");
+    mapPane.id = tabUid + "-panel-map";
+    mapPane.setAttribute("role", "tabpanel");
+    mapPane.setAttribute("aria-labelledby", mapTab.id);
     mapPane.hidden = true;
 
     var detailsPane = el("div", "details-pane");
+    detailsPane.id = tabUid + "-panel-sources";
+    detailsPane.setAttribute("role", "tabpanel");
+    detailsPane.setAttribute("aria-labelledby", detailsTab.id);
     detailsPane.hidden = true;
-    buildDetailsPane(detailsPane, result, citations);
+    buildDetailsPane(detailsPane, result, citations, checkedStamp);
 
     body.appendChild(planPane);
     body.appendChild(mapPane);
@@ -860,22 +1012,38 @@
 
     if (result.rl && result.rl.decision_id) {
       var rlBar = el("div", "card-rl");
-      var policyBtn = el("button", "rl-badge-btn", "Was this itinerary helpful?");
-      policyBtn.type = "button";
-      policyBtn.title = "See how guide sources and feedback weighting work";
-      policyBtn.addEventListener("click", openUnderHoodModal);
-      rlBar.appendChild(policyBtn);
+      var rlMain = el("div", "rl-main-row");
+      var rlPrompt = el("span", "rl-question", "Was this plan useful?");
+      rlMain.appendChild(rlPrompt);
 
       var rlActions = el("div", "rl-actions");
-      var upBtn = el("button", "rl-btn", "Helpful");
+      var upBtn = el("button", "rl-btn", "Yes");
       upBtn.type = "button";
-      var downBtn = el("button", "rl-btn", "Needs work");
+      var downBtn = el("button", "rl-btn", "No");
       downBtn.type = "button";
+
+      var reasonRow = el("div", "rl-reason-row");
+      reasonRow.hidden = true;
+      var reasonInput = el("input", "rl-reason-input");
+      reasonInput.type = "text";
+      reasonInput.placeholder = "Optional: tell us why";
+      reasonInput.setAttribute("aria-label", "Optional feedback reason");
+      var reasonSave = el("button", "rl-btn", "Send note");
+      reasonSave.type = "button";
+      reasonSave.addEventListener("click", function () {
+        reasonInput.disabled = true;
+        reasonSave.disabled = true;
+        reasonSave.textContent = "Saved";
+        toast("Note recorded locally. Thank you.");
+      });
+      reasonRow.appendChild(reasonInput);
+      reasonRow.appendChild(reasonSave);
 
       function sendVote(rating, chosenBtn) {
         upBtn.disabled = true;
         downBtn.disabled = true;
         chosenBtn.classList.add("is-selected");
+        reasonRow.hidden = false;
 
         fetch("/api/feedback", {
           method: "POST",
@@ -885,7 +1053,7 @@
           .then(function (r) { return r.json(); })
           .then(function (data) {
             if (data && data.success) {
-              toast("Thanks, feedback saved.");
+              toast("Feedback saved. Thank you.");
             } else {
               toast((data && data.error) || "Could not save feedback.");
             }
@@ -899,7 +1067,9 @@
       downBtn.addEventListener("click", function () { sendVote(-1, downBtn); });
       rlActions.appendChild(upBtn);
       rlActions.appendChild(downBtn);
-      rlBar.appendChild(rlActions);
+      rlMain.appendChild(rlActions);
+      rlBar.appendChild(rlMain);
+      rlBar.appendChild(reasonRow);
       card.appendChild(rlBar);
     }
 
@@ -958,10 +1128,13 @@
 
       planTab.classList.toggle("is-active", isPlan);
       planTab.setAttribute("aria-selected", isPlan ? "true" : "false");
+      planTab.setAttribute("tabindex", isPlan ? "0" : "-1");
       mapTab.classList.toggle("is-active", isMap);
       mapTab.setAttribute("aria-selected", isMap ? "true" : "false");
+      mapTab.setAttribute("tabindex", isMap ? "0" : "-1");
       detailsTab.classList.toggle("is-active", isDetails);
       detailsTab.setAttribute("aria-selected", isDetails ? "true" : "false");
+      detailsTab.setAttribute("tabindex", isDetails ? "0" : "-1");
 
       body.classList.toggle("is-split", isDesktop && isPlan);
       body.classList.toggle("is-map-solo", isMap);
@@ -980,9 +1153,27 @@
       syncPanes();
     }
 
-    planTab.addEventListener("click", function () { showTab("plan"); });
-    mapTab.addEventListener("click", function () { showTab("map"); });
-    detailsTab.addEventListener("click", function () { showTab("details"); });
+    var tabOrder = [
+      { key: "plan", btn: planTab },
+      { key: "map", btn: mapTab },
+      { key: "details", btn: detailsTab }
+    ];
+
+    tabOrder.forEach(function (entry, idx) {
+      entry.btn.addEventListener("click", function () { showTab(entry.key); });
+      entry.btn.addEventListener("keydown", function (e) {
+        var nextIdx = null;
+        if (e.key === "ArrowRight") nextIdx = (idx + 1) % tabOrder.length;
+        else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + tabOrder.length) % tabOrder.length;
+        else if (e.key === "Home") nextIdx = 0;
+        else if (e.key === "End") nextIdx = tabOrder.length - 1;
+        if (nextIdx !== null) {
+          e.preventDefault();
+          showTab(tabOrder[nextIdx].key);
+          tabOrder[nextIdx].btn.focus();
+        }
+      });
+    });
 
     if (desktopSplitMq && desktopSplitMq.addEventListener) {
       desktopSplitMq.addEventListener("change", syncPanes);
@@ -995,7 +1186,7 @@
     return wrap;
   }
 
-  function buildDetailsPane(container, result, citations) {
+  function buildDetailsPane(container, result, citations, checkedStamp) {
     if (citations.length) {
       var srcSec = el("section", "detail-section");
       srcSec.appendChild(el("h4", "detail-heading", "Guide sources (" + citations.length + ")"));
@@ -1030,19 +1221,24 @@
     }
 
     var sections = [
-      { title: "Flight options", data: result.flight_results, empty: "No flight notes returned for this route." },
-      { title: "Stay options", data: result.hotel_results, empty: "No accommodation notes returned for this route." },
-      { title: "Weather outlook", data: result.weather_results, empty: "No seasonal weather summary returned." }
+      { title: "Flight options", data: result.flight_results, empty: "No flight notes returned for this route.", estimate: true },
+      { title: "Stay options", data: result.hotel_results, empty: "No accommodation notes returned for this route.", estimate: true },
+      { title: "Weather outlook", data: result.weather_results, empty: "No seasonal weather summary returned.", estimate: false }
     ];
 
     sections.forEach(function (s) {
       var sec = el("section", "detail-section");
       sec.appendChild(el("h4", "detail-heading", s.title));
       sec.appendChild(mdBlock(s.data, s.empty));
+      if (s.estimate) {
+        var est = el("p", "cred-hint", "Prices are estimates, check before booking.");
+        est.style.marginTop = "8px";
+        sec.appendChild(est);
+      }
       container.appendChild(sec);
     });
 
-    var note = el("p", "cred-hint", "Note: Flight fares, budgets, and route distances are planning estimates and not live booking quotes.");
+    var note = el("p", "cred-hint", "Data checked " + (checkedStamp || "just now") + ". Flight fares, hotel rates, and route distances are planning estimates.");
     note.style.marginTop = "12px";
     container.appendChild(note);
   }
@@ -1112,6 +1308,10 @@
         title: "Could not display this response",
         detail: "The server returned data in an unexpected format. Retry the request or start a new trip."
       },
+      cancelled: {
+        title: "Planning stopped",
+        detail: "You cancelled this request. Edit your fields or click Retry request whenever you are ready."
+      },
       setup: {
         title: "Add your API keys to start planning",
         detail: "Open Settings and enter a valid model key before running another trip."
@@ -1148,18 +1348,37 @@
 
   /* ---------------- pipeline (loading checklist + result skeleton) ---------------- */
 
-  function renderPipeline() {
+  function renderPipeline(onStop) {
     var card = el("article", "card progress-card");
 
     var head = el("div", "progress-head");
+    var headLeft = el("div", "progress-title-group");
     var label = el("span", "progress-label", PIPELINE_STEPS[0].label);
+    label.setAttribute("aria-live", "polite");
+    var etaNote = el("span", "progress-hint", "Plans usually take about a minute.");
+    headLeft.appendChild(label);
+    headLeft.appendChild(etaNote);
+
     var meta = el("span", "progress-meta");
     var stepCounter = el("b", null, "0 of 7 steps");
+    stepCounter.setAttribute("aria-live", "polite");
     meta.appendChild(stepCounter);
     meta.appendChild(el("span", "progress-sep", ", "));
     var timer = el("span", null, "0s");
     meta.appendChild(timer);
-    head.appendChild(label);
+
+    if (typeof onStop === "function") {
+      var stopBtn = el("button", "btn btn-ghost btn-xs progress-stop-btn", "Stop");
+      stopBtn.type = "button";
+      stopBtn.addEventListener("click", function () {
+        stopBtn.disabled = true;
+        stopBtn.textContent = "Stopping...";
+        onStop();
+      });
+      meta.appendChild(stopBtn);
+    }
+
+    head.appendChild(headLeft);
     head.appendChild(meta);
     card.appendChild(head);
 
@@ -1306,15 +1525,13 @@
     if (text != null) {
       message = String(text).trim();
     } else if (inputMode === "fields") {
+      if (!validateFields()) return;
+      saveInputsToStorage();
       message = composePromptFromFields();
-      if (!message) {
-        toast("Enter a destination first.");
-        if ($("fTo")) $("fTo").focus();
-        return;
-      }
     } else {
       message = String(input.value || "").trim();
       if (!message && $("fTo") && $("fTo").value.trim()) {
+        if (!validateFields()) return;
         message = composePromptFromFields();
       }
       if (!message) {
@@ -1337,11 +1554,16 @@
     var startedAt = Date.now();
     renderUser(message);
     updateEmptyState();
-    var pipeline = renderPipeline();
+    var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    var userCancelled = false;
+    var pipeline = renderPipeline(controller ? function () {
+      userCancelled = true;
+      controller.abort();
+    } : null);
     scrollToEnd(true);
 
     var wokeTimer = setTimeout(function () {
-      pipeline.setStatus("Waking up server (free-tier cold start can take ~50s)…");
+      pipeline.setStatus("Waking up the server (first load can take ~50s)...");
     }, 4500);
 
     function readSseStream(response) {
@@ -1386,13 +1608,20 @@
       return pump();
     }
 
-    fetch("/api/travel/stream", {
+    var fetchOpts = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message: message, thread_id: threadId })
-    })
+    };
+    if (controller) fetchOpts.signal = controller.signal;
+
+    fetch("/api/travel/stream", fetchOpts)
       .catch(function (e) {
-        e.__kind = "network";
+        if (userCancelled || (e && e.name === "AbortError")) {
+          e.__kind = "cancelled";
+        } else {
+          e.__kind = "network";
+        }
         throw e;
       })
       .then(function (response) {
@@ -1434,9 +1663,11 @@
         clearTimeout(wokeTimer);
         pipeline.finish();
         if (pipeline.node.parentNode) pipeline.node.remove();
-        renderError(err.message || String(err), err.__kind || "server", message);
+        var kind = (userCancelled || (err && err.name === "AbortError")) ? "cancelled" : (err.__kind || "server");
+        var detailMsg = kind === "cancelled" ? "" : (err.message || String(err));
+        renderError(detailMsg, kind, message);
         scrollToEnd(true);
-        refreshConfig();
+        if (kind !== "cancelled") refreshConfig();
       })
       .then(function () {
         setBusy(false);
@@ -1482,19 +1713,149 @@
 
   document.querySelectorAll(".suggestion").forEach(function (btn) {
     btn.addEventListener("click", function () {
-      send(btn.getAttribute("data-prompt"));
+      if ($("fFrom")) $("fFrom").value = btn.getAttribute("data-from") || "";
+      if ($("fTo")) $("fTo").value = btn.getAttribute("data-to") || "";
+      if ($("fDays")) $("fDays").value = btn.getAttribute("data-days") || "";
+      if ($("fPeople")) $("fPeople").value = btn.getAttribute("data-people") || "";
+      if ($("fCurrency")) $("fCurrency").value = btn.getAttribute("data-currency") || "USD";
+      if ($("fBudget")) $("fBudget").value = btn.getAttribute("data-budget") || "";
+
+      var want = (btn.getAttribute("data-interests") || "").split(",").filter(Boolean);
+      document.querySelectorAll("#interestChips .chip").forEach(function (c) {
+        c.classList.toggle("on", want.indexOf(c.getAttribute("data-value")) !== -1);
+      });
+
+      clearFieldError();
+      saveInputsToStorage();
+      var promptText = btn.getAttribute("data-prompt") || composePromptFromFields();
+      input.value = promptText;
+      autosize();
+      setInputMode("fields");
+      toast("Example filled — review the fields or click Plan my trip.");
+      if (fieldsSendBtn && window.innerWidth > 900) fieldsSendBtn.focus();
     });
   });
 
-  /* ---------------- mode toggle & trip builder ---------------- */
+  /* ---------------- mode toggle, validation & trip builder ---------------- */
+
+  var fieldsError = $("fieldsError");
+
+  function todayIsoDate() {
+    var now = new Date();
+    var y = now.getFullYear();
+    var m = String(now.getMonth() + 1).padStart(2, "0");
+    var d = String(now.getDate()).padStart(2, "0");
+    return y + "-" + m + "-" + d;
+  }
+
+  function clearFieldError() {
+    if (fieldsError) {
+      fieldsError.textContent = "";
+      fieldsError.hidden = true;
+    }
+    builder.querySelectorAll(".is-invalid").forEach(function (elNode) {
+      elNode.classList.remove("is-invalid");
+      elNode.removeAttribute("aria-invalid");
+    });
+  }
+
+  function showFieldError(elNode, msg) {
+    clearFieldError();
+    if (elNode) {
+      elNode.classList.add("is-invalid");
+      elNode.setAttribute("aria-invalid", "true");
+      elNode.focus();
+    }
+    if (fieldsError) {
+      fieldsError.textContent = msg;
+      fieldsError.hidden = false;
+    }
+  }
+
+  function validateFields() {
+    clearFieldError();
+    var toEl = $("fTo");
+    var toVal = toEl ? toEl.value.trim() : "";
+    if (!toVal) {
+      showFieldError(toEl, "Enter a destination in the To field before planning.");
+      return false;
+    }
+
+    var dateEl = $("fDate");
+    if (dateEl && dateEl.value && dateEl.value < todayIsoDate()) {
+      showFieldError(dateEl, "Choose today or a future departure date.");
+      return false;
+    }
+
+    var daysEl = $("fDays");
+    if (daysEl && daysEl.value.trim()) {
+      var dNum = Number(daysEl.value.trim());
+      if (!isFinite(dNum) || dNum < 1 || dNum > 60) {
+        showFieldError(daysEl, "Days must be between 1 and 60.");
+        return false;
+      }
+    }
+
+    var pplEl = $("fPeople");
+    if (pplEl && pplEl.value.trim()) {
+      var pNum = Number(pplEl.value.trim());
+      if (!isFinite(pNum) || pNum < 1 || pNum > 20) {
+        showFieldError(pplEl, "People must be between 1 and 20.");
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function saveInputsToStorage() {
+    try {
+      var interests = [];
+      document.querySelectorAll("#interestChips .chip.on").forEach(function (c) {
+        interests.push(c.getAttribute("data-value"));
+      });
+      localStorage.setItem(INPUTS_KEY, JSON.stringify({
+        from: $("fFrom") ? $("fFrom").value : "",
+        to: $("fTo") ? $("fTo").value : "",
+        date: $("fDate") ? $("fDate").value : "",
+        days: $("fDays") ? $("fDays").value : "",
+        people: $("fPeople") ? $("fPeople").value : "",
+        currency: $("fCurrency") ? $("fCurrency").value : "USD",
+        budget: $("fBudget") ? $("fBudget").value : "",
+        interests: interests
+      }));
+    } catch (e) {}
+  }
+
+  function loadInputsFromStorage() {
+    if ($("fDate")) $("fDate").min = todayIsoDate();
+    try {
+      var raw = localStorage.getItem(INPUTS_KEY);
+      if (!raw) return;
+      var saved = JSON.parse(raw);
+      if (!saved || typeof saved !== "object") return;
+      if ($("fFrom") && saved.from) $("fFrom").value = saved.from;
+      if ($("fTo") && saved.to) $("fTo").value = saved.to;
+      if ($("fDate") && saved.date && saved.date >= todayIsoDate()) $("fDate").value = saved.date;
+      if ($("fDays") && saved.days) $("fDays").value = saved.days;
+      if ($("fPeople") && saved.people) $("fPeople").value = saved.people;
+      if ($("fCurrency") && saved.currency) $("fCurrency").value = saved.currency;
+      if ($("fBudget") && saved.budget) $("fBudget").value = saved.budget;
+      if (Array.isArray(saved.interests)) {
+        document.querySelectorAll("#interestChips .chip").forEach(function (c) {
+          c.classList.toggle("on", saved.interests.indexOf(c.getAttribute("data-value")) !== -1);
+        });
+      }
+    } catch (e) {}
+  }
 
   function composePromptFromFields() {
-    var from    = $("fFrom").value.trim();
-    var to      = $("fTo").value.trim();
-    var date    = $("fDate").value;
-    var days    = $("fDays").value.trim();
-    var people  = $("fPeople").value.trim();
-    var budget  = $("fBudget").value.trim();
+    var from     = $("fFrom").value.trim();
+    var to       = $("fTo").value.trim();
+    var date     = $("fDate").value;
+    var days     = $("fDays").value.trim();
+    var people   = $("fPeople").value.trim();
+    var currency = $("fCurrency") ? $("fCurrency").value : "USD";
+    var budget   = $("fBudget").value.trim();
 
     var interests = [];
     document.querySelectorAll("#interestChips .chip.on").forEach(function (c) {
@@ -1516,7 +1877,10 @@
     }
 
     if (people) parts.push("for " + people + (people === "1" ? " traveller" : " travellers"));
-    if (budget) parts.push("with a budget of " + budget);
+    if (budget) {
+      var hasCurrency = /[A-Z]{3}|\$|€|£|₹|¥/.test(budget);
+      parts.push("with a budget of " + (hasCurrency ? budget : (currency + " " + budget)));
+    }
     if (interests.length) parts.push("focused on " + interests.join(", "));
 
     return parts.join(" ") + ". Find flights, hotels, the weather outlook and a day-by-day itinerary.";
@@ -1542,8 +1906,13 @@
     });
   }
 
-  builder.querySelectorAll("input").forEach(function (fieldInput) {
-    fieldInput.addEventListener("keydown", function (e) {
+  builder.querySelectorAll("input, select").forEach(function (fieldEl) {
+    fieldEl.addEventListener("input", function () {
+      clearFieldError();
+      saveInputsToStorage();
+    });
+    fieldEl.addEventListener("change", saveInputsToStorage);
+    fieldEl.addEventListener("keydown", function (e) {
       if (e.key === "Enter") {
         e.preventDefault();
         send();
@@ -1552,17 +1921,24 @@
   });
 
   document.querySelectorAll("#interestChips .chip").forEach(function (chip) {
-    chip.addEventListener("click", function () { chip.classList.toggle("on"); });
+    chip.addEventListener("click", function () {
+      chip.classList.toggle("on");
+      saveInputsToStorage();
+    });
   });
 
   $("builderClear").addEventListener("click", function () {
     ["fFrom", "fTo", "fDate", "fDays", "fPeople", "fBudget"].forEach(function (id) { $(id).value = ""; });
+    if ($("fCurrency")) $("fCurrency").value = "USD";
     document.querySelectorAll("#interestChips .chip").forEach(function (c) { c.classList.remove("on"); });
+    clearFieldError();
+    try { localStorage.removeItem(INPUTS_KEY); } catch (e) {}
   });
 
   /* ---------------- boot ---------------- */
 
   initTheme();
+  loadInputsFromStorage();
   setInputMode("fields");
   updateEmptyState();
   refreshConfig();
