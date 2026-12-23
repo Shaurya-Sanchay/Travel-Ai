@@ -883,20 +883,6 @@
     detailsTab.setAttribute("aria-controls", tabUid + "-panel-sources");
     detailsTab.setAttribute("tabindex", "-1");
     detailsTab.appendChild(el("span", null, "Sources"));
-    var warnings = Array.isArray(result.warnings) ? result.warnings.filter(Boolean) : [];
-    if (warnings.length) {
-      var warnBox = el("div", "step-warnings-banner");
-      warnBox.setAttribute("role", "status");
-      warnBox.appendChild(
-        el("strong", "step-warnings-title", "Completed with " + warnings.length + " step warning" + (warnings.length > 1 ? "s" : "") + ":")
-      );
-      var warnList = el("ul", "step-warnings-list");
-      warnings.forEach(function (w) {
-        warnList.appendChild(el("li", null, String(w)));
-      });
-      warnBox.appendChild(warnList);
-      planPane.appendChild(warnBox);
-    }
     if (citations.length) {
       detailsTab.appendChild(el("span", "tab-count", String(citations.length)));
     }
@@ -1215,20 +1201,6 @@
   }
 
   function buildDetailsPane(container, result, citations, checkedStamp) {
-    var warnings = Array.isArray(result.warnings) ? result.warnings.filter(Boolean) : [];
-    if (warnings.length) {
-      var warnBox = el("div", "step-warnings-banner");
-      warnBox.setAttribute("role", "status");
-      warnBox.appendChild(
-        el("strong", "step-warnings-title", "Completed with " + warnings.length + " step warning" + (warnings.length > 1 ? "s" : "") + ":")
-      );
-      var warnList = el("ul", "step-warnings-list");
-      warnings.forEach(function (w) {
-        warnList.appendChild(el("li", null, String(w)));
-      });
-      warnBox.appendChild(warnList);
-      planPane.appendChild(warnBox);
-    }
     if (citations.length) {
       var srcSec = el("section", "detail-section");
       srcSec.appendChild(el("h4", "detail-heading", "Guide sources (" + citations.length + ")"));
