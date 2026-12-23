@@ -207,3 +207,71 @@ def test_monitor_endpoint_exposes_rag_calibration_and_geo_metrics():
     assert "counters" in data["rag"]
     assert "radius_rejections" in data["geo"]
     assert data["eval_baseline"]["hybrid_rrf"]["test_neg_rejected_rate"] == 1.0
+
+
+def test_weather_open_meteo_fallback_without_key(monkeypatch):
+    from src.mcp_servers import weather_server
+
+    monkeypatch.delenv("OPENWEATHER_API_KEY", raising=False)
+
+    geo_resp = SimpleNamespace(
+        status_code=200,
+        json=lambda: {"results": [{"name": "Patna", "latitude": 25.59, "longitude": 85.13}]},
+    )
+    wx_resp = SimpleNamespace(
+        status_code=200,
+        json=lambda: {
+            "current": {
+                "temperature_2m": 21.5,
+                "apparent_temperature": 21.0,
+                "relative_humidity_2m": 60,
+                "weather_code": 2,
+                "wind_speed_10m": 4.2,
+            },
+            "hourly": {
+                "time": ["2026-12-23T06:00", "2026-12-23T07:00", "2026-12-23T08:00", "2026-12-23T09:00"],
+                "temperature_2m": [18.0, 19.0, 20.0, 22.0],
+                "weather_code": [1, 1, 2, 2],
+            },
+        },
+    )
+
+    with patch("src.mcp_servers.weather_server.requests.get", side_effect=[geo_resp, wx_resp, geo_resp, wx_resp]):
+        cur = weather_server.get_current_weather("Patna")
+        fc = weather_server.get_forecast("Patna")
+
+    assert cur["source"] == "open-meteo"
+    assert cur["city"] == "Patna"
+    assert cur["condition"] == "partly cloudy"
+    assert fc["source"] == "open-meteo"
+    assert len(fc["forecast"]) == 2
+
+
+def test_travel_stream_emits_keepalive_on_queue_empty():
+    import queue as std_queue
+
+    class KeepaliveOnceQueue(std_queue.Queue):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self._raised = False
+
+        def get(self, block=True, timeout=None):
+            if not self._raised:
+                self._raised = True
+                raise std_queue.Empty
+            return super().get(block=block, timeout=timeout)
+
+    fake_events = [
+        ("node", {"node": "weather_agent"}),
+        ("result", {"thread_id": "t_keepalive", "answer": "Plan ok", "llm_calls": 1}),
+    ]
+    client = TestClient(app_module.app)
+    with (
+        patch.object(app_module.queue, "Queue", KeepaliveOnceQueue),
+        patch("app.stream_travel_agent", return_value=iter(fake_events)),
+    ):
+        resp = client.post("/api/travel/stream", json={"message": "2 days in Patna"})
+
+    assert resp.status_code == 200
+    assert ": keepalive" in resp.text
+    assert '"type": "result"' in resp.text

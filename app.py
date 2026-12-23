@@ -349,7 +349,11 @@ async def travel_planner_stream(request: Request, request_data: TravelRequest):
         threading.Thread(target=worker, name="travel-sse-worker", daemon=True).start()
 
         while True:
-            item = events.get()
+            try:
+                item = events.get(timeout=8.0)
+            except queue.Empty:
+                yield ": keepalive\n\n"
+                continue
             if item is None:
                 break
             yield f"data: {json.dumps(item, default=str)}\n\n"

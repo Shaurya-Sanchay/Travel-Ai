@@ -5,6 +5,9 @@ Local MCP servers, spawned as stdio child processes.
 * weather       - our own server in this package (weather_server.py)
 """
 
+import asyncio
+import os
+
 from src.clients.cache import async_cached
 from src.config.settings import (
     CACHE_TTL_AIRLINES,
@@ -126,17 +129,25 @@ async def _get_weather_tools() -> dict:
 
 @async_cached(prefix="weather:current", ttl=CACHE_TTL_WEATHER)
 async def weather_mcp_search(city: str):
-    """Current conditions. Short TTL, because this genuinely changes."""
+    """Current conditions. Runs in-process by default to avoid subprocess RAM overhead."""
 
-    tools = await _get_weather_tools()
+    if os.getenv("MCP_WEATHER_STDIO", "false").lower() in ("true", "1", "yes"):
+        tools = await _get_weather_tools()
+        return await tools[CURRENT_WEATHER_TOOL].ainvoke({"city": city})
 
-    return await tools[CURRENT_WEATHER_TOOL].ainvoke({"city": city})
+    from src.mcp_servers.weather_server import get_current_weather
+
+    return await asyncio.to_thread(get_current_weather, city)
 
 
 @async_cached(prefix="weather:forecast", ttl=CACHE_TTL_FORECAST)
 async def forecast_mcp_search(city: str):
     """Multi-day forecast. OpenWeather only refreshes this hourly anyway."""
 
-    tools = await _get_weather_tools()
+    if os.getenv("MCP_WEATHER_STDIO", "false").lower() in ("true", "1", "yes"):
+        tools = await _get_weather_tools()
+        return await tools[FORECAST_TOOL].ainvoke({"city": city})
 
-    return await tools[FORECAST_TOOL].ainvoke({"city": city})
+    from src.mcp_servers.weather_server import get_forecast
+
+    return await asyncio.to_thread(get_forecast, city)
