@@ -477,7 +477,7 @@ def _tavily_fallback(query: str, destination: Optional[str]) -> list[dict]:
     ]
 
 
-@lru_cache(maxsize=4)
+@lru_cache(maxsize=2)
 def _get_ondemand_city_index(destination_key: str) -> Optional[KnowledgeBaseIndex]:
     """Fetch, chunk, and embed a single city from Wikivoyage on demand."""
 
@@ -497,7 +497,7 @@ def _get_ondemand_city_index(destination_key: str) -> Optional[KnowledgeBaseInde
             f"{c['city']} {c['section']}: {c['text']}"
             for c in chunks
         ]
-        vecs = np.asarray(list(embedder.embed(texts, batch_size=16)), dtype=np.float32)
+        vecs = np.asarray(list(embedder.embed(texts, batch_size=8)), dtype=np.float32)
         norms = np.linalg.norm(vecs, axis=1, keepdims=True)
         norms[norms == 0] = 1.0
         embeddings = (vecs / norms).astype(np.float32)

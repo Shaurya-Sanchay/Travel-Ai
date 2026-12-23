@@ -1,11 +1,28 @@
 """Combines flight, hotel and weather results into a day-by-day itinerary."""
 
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from src.agents.prompts import ITINERARY_AGENT_PROMPT, ITINERARY_SYSTEM_PROMPT
 from src.clients.llm import get_llm
 from src.graph.state import TravelState
 from src.utils.async_utils import bump_llm_calls, sanitize_untrusted_text, truncate
+
+
+def _fallback_itinerary(state: TravelState, error: Exception) -> str:
+    query = state.get("user_query", "your trip")
+    parts = [f"## Fallback Trip Outline\n\n*Automatic itinerary generation degraded ({error}). Compiled from completed steps below.*"]
+    for label, key in (
+        ("Flight Notes", "flight_results"),
+        ("Stay Notes", "hotel_results"),
+        ("Weather Outlook", "weather_results"),
+        ("Destination Guide Notes", "guide_context"),
+    ):
+        val = (state.get(key) or "").strip()
+        if val:
+            parts.append(f"### {label}\n{truncate(val, 900)}")
+    if len(parts) == 1:
+        parts.append(f"Request: {query}")
+    return "\n\n".join(parts)
 
 
 def itinerary_agent(state: TravelState):
@@ -23,13 +40,22 @@ def itinerary_agent(state: TravelState):
         guide_context=guide_context,
     )
 
-    response = get_llm().invoke([
-        SystemMessage(content=ITINERARY_SYSTEM_PROMPT),
-        HumanMessage(content=prompt),
-    ])
+    warnings: list[str] = []
+    try:
+        response = get_llm().invoke([
+            SystemMessage(content=ITINERARY_SYSTEM_PROMPT),
+            HumanMessage(content=prompt),
+        ])
+        itinerary_text = response.content
+        msg = response
+    except Exception as error:
+        warnings.append(f"Itinerary step failed ({error}); compiled fallback outline from available data.")
+        itinerary_text = _fallback_itinerary(state, error)
+        msg = AIMessage(content=itinerary_text)
 
     return {
-        "itinerary": response.content,
-        "messages": [response],
+        "itinerary": itinerary_text,
+        "warnings": warnings,
+        "messages": [msg],
         "llm_calls": bump_llm_calls(state),
     }

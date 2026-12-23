@@ -6,7 +6,10 @@ Local MCP servers, spawned as stdio child processes.
 """
 
 import asyncio
+import json
 import os
+
+import requests
 
 from src.clients.cache import async_cached
 from src.config.settings import (
@@ -60,7 +63,41 @@ async def _get_aviation_tools() -> dict:
     return _aviation_tools
 
 
+_AVIATION_ENDPOINT_MAP = {
+    "list_airports": "airports",
+    "list_airlines": "airlines",
+    "get_flights": "flights",
+}
+
+
+def _aviation_in_process(tool_name: str, tool_args: dict | None = None) -> str:
+    """Lightweight REST call avoiding heavy uvx Python 3.13 child processes on tight-RAM hosts."""
+
+    endpoint = _AVIATION_ENDPOINT_MAP.get(tool_name)
+    api_key = (os.getenv("AVIATIONSTACK_API_KEY") or "").strip()
+    if not endpoint:
+        return json.dumps({"ok": False, "error": f"Unknown AviationStack tool: {tool_name}"})
+    if not api_key:
+        return json.dumps({"ok": False, "context": endpoint, "error": "AVIATIONSTACK_API_KEY not configured"})
+
+    params = {"access_key": api_key, "limit": 25, **(tool_args or {})}
+    try:
+        resp = requests.get(f"https://api.aviationstack.com/v1/{endpoint}", params=params, timeout=8)
+        payload = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+        if resp.status_code != 200 or (isinstance(payload, dict) and payload.get("error")):
+            err = (payload.get("error") or {}) if isinstance(payload, dict) else {}
+            msg = err.get("message") or err.get("info") or f"HTTP {resp.status_code}"
+            code = err.get("code") or "api_error"
+            return json.dumps({"ok": False, "context": f"fetching {endpoint}", "error": f"{code}: {msg}"})
+        return json.dumps(payload, default=str)[:4000]
+    except Exception as error:
+        return json.dumps({"ok": False, "context": f"fetching {endpoint}", "error": str(error)})
+
+
 async def _aviation_call(tool_name: str, tool_args: dict | None = None):
+    if os.getenv("MCP_AVIATION_STDIO", "false").lower() not in ("true", "1", "yes"):
+        return await asyncio.to_thread(_aviation_in_process, tool_name, tool_args)
+
     tools = await _get_aviation_tools()
 
     tool = tools.get(tool_name)

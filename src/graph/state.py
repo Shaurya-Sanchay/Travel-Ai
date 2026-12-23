@@ -10,6 +10,15 @@ def _merge_timings(existing: dict[str, int] | None, update: dict[str, int] | Non
     return {**(existing or {}), **(update or {})}
 
 
+def _merge_warnings(existing: list[str] | None, update: list[str] | None) -> list[str]:
+    merged = list(existing or [])
+    for item in update or []:
+        text = str(item or "").strip()
+        if text and text not in merged:
+            merged.append(text)
+    return merged
+
+
 class TravelState(TypedDict):
     messages: Annotated[list[AnyMessage], operator.add]
     user_query: str
@@ -27,6 +36,7 @@ class TravelState(TypedDict):
     extracted_stops_count: int
     is_followup: bool
     timings_ms: Annotated[dict[str, int], _merge_timings]
+    warnings: Annotated[list[str], _merge_warnings]
     llm_calls: Annotated[int, operator.add]
     weather_results: str
 
@@ -54,5 +64,6 @@ def initial_state(user_query: str, use_rag: bool = True) -> TravelState:
         "extracted_stops_count": 0,
         "is_followup": False,
         "timings_ms": {},
+        "warnings": [],
         "llm_calls": 0,
     }

@@ -10,7 +10,7 @@ from src.config.settings import GROQ_FALLBACK_MODEL, GROQ_MODEL
 
 @lru_cache(maxsize=8)
 def _build_single_llm(model: str, api_key: str) -> ChatGroq:
-    return ChatGroq(model=model, api_key=api_key, max_retries=3)
+    return ChatGroq(model=model, api_key=api_key, max_retries=1, request_timeout=30)
 
 
 def get_llm():

@@ -58,6 +58,7 @@ def _prepare_graph_run(
             "use_rag": use_rag,
             "is_followup": True,
             "timings_ms": {},
+            "warnings": [],
         }
     else:
         payload = initial_state(user_input, use_rag=use_rag)
@@ -71,28 +72,32 @@ def _finalize_graph_result(result: dict, thread_id: str, followup: bool) -> dict
     pending_stops = result.get("pending_stops", [])
     guide_citations = result.get("guide_citations", [])
     timings_ms = result.get("timings_ms", {})
+    warnings = list(result.get("warnings") or [])
 
     rl_info = None
     decision_id = result.get("rl_decision_id") or ""
     arm_name = result.get("rl_arm") or ""
     features = result.get("rl_features") or []
     if decision_id and arm_name and features and not followup:
-        extracted_count = result.get("extracted_stops_count", 0)
-        resolved_or_pending = len(map_points) if not pending_stops else extracted_count
-        auto_reward = record_auto_feedback(
-            decision_id=decision_id,
-            arm_name=arm_name,
-            features=features,
-            extracted_stops_count=extracted_count,
-            geocoded_points_count=resolved_or_pending,
-            citations_count=len(guide_citations),
-            guide_ms=int(timings_ms.get("guide_ms", 0)),
-        )
-        rl_info = {
-            "decision_id": decision_id,
-            "arm": arm_name,
-            "auto_reward": auto_reward,
-        }
+        try:
+            extracted_count = result.get("extracted_stops_count", 0)
+            resolved_or_pending = len(map_points) if not pending_stops else extracted_count
+            auto_reward = record_auto_feedback(
+                decision_id=decision_id,
+                arm_name=arm_name,
+                features=features,
+                extracted_stops_count=extracted_count,
+                geocoded_points_count=resolved_or_pending,
+                citations_count=len(guide_citations),
+                guide_ms=int(timings_ms.get("guide_ms", 0)),
+            )
+            rl_info = {
+                "decision_id": decision_id,
+                "arm": arm_name,
+                "auto_reward": auto_reward,
+            }
+        except Exception as error:
+            warnings.append(f"Telemetry step skipped ({error}).")
 
     return {
         "thread_id": thread_id,
@@ -105,6 +110,7 @@ def _finalize_graph_result(result: dict, thread_id: str, followup: bool) -> dict
         "map_points": map_points,
         "pending_stops": pending_stops,
         "timings_ms": timings_ms,
+        "warnings": warnings,
         "rl": rl_info,
         "is_followup": followup,
         "llm_calls": result.get("llm_calls", 0),
@@ -141,9 +147,10 @@ def stream_travel_agent(
 
     for chunk in graph.stream(payload, config=config, stream_mode="updates"):
         if isinstance(chunk, dict):
-            for node_name in chunk:
+            for node_name, node_update in chunk.items():
                 if node_name and node_name != "prepare_research":
-                    yield ("node", {"node": node_name})
+                    node_warnings = list((node_update or {}).get("warnings") or [])
+                    yield ("node", {"node": node_name, "warnings": node_warnings})
 
     snapshot = graph.get_state(config)
     final_state = dict(snapshot.values) if snapshot and getattr(snapshot, "values", None) else {}

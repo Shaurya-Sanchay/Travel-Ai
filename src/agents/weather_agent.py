@@ -19,17 +19,24 @@ async def _fetch_weather_and_forecast(city: str):
 
 
 def weather_agent(state: TravelState):
+    warnings: list[str] = []
     try:
         city = extract_destination(state["user_query"])
         weather_data, forecast_data = run_async(_fetch_weather_and_forecast(city))
+        if isinstance(weather_data, dict) and weather_data.get("error"):
+            warnings.append(
+                f"Weather: live conditions unavailable for {city}; continuing with general seasonal outlook."
+            )
         weather_results = WEATHER_RESULTS_TEMPLATE.format(
             weather_data=weather_data,
             forecast_data=forecast_data,
         )
     except Exception as e:
-        weather_results = f"Weather information unavailable: {str(e)}"
+        warnings.append(f"Weather step failed ({e}); continuing without live forecast.")
+        weather_results = f"Weather information unavailable (continued with warning): {e}"
 
     return {
         "weather_results": weather_results,
+        "warnings": warnings,
         "messages": [AIMessage(content="Weather information fetched")],
     }

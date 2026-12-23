@@ -264,6 +264,7 @@ def map_stops_node(state: TravelState) -> dict:
 
     stops_count = 0
     pending_stops: list[dict] = []
+    warnings: list[str] = []
     try:
         stops = extract_stops(itinerary, user_query=user_query)
         stops_count = len(stops)
@@ -274,6 +275,7 @@ def map_stops_node(state: TravelState) -> dict:
         )
     except Exception as error:
         logger.warning("Stop extraction/geocoding failed: %s", error)
+        warnings.append(f"Map stops step failed ({error}); displaying itinerary without map pins.")
         map_points = []
         pending_stops = []
 
@@ -282,5 +284,6 @@ def map_stops_node(state: TravelState) -> dict:
         "pending_stops": pending_stops,
         "extracted_stops_count": stops_count,
         "timings_ms": {"map_ms": int((time.perf_counter() - started) * 1000)},
+        "warnings": warnings,
         "llm_calls": bump_llm_calls(state),
     }

@@ -70,6 +70,7 @@ def destination_guide_node(state: TravelState) -> dict:
         except Exception as error:
             logger.warning("RL bandit arm selection failed; using defaults: %s", error)
 
+    warnings: list[str] = []
     try:
         result = retrieve_destination_guide(
             user_query,
@@ -81,6 +82,7 @@ def destination_guide_node(state: TravelState) -> dict:
         extra_calls = result.get("llm_calls_used", 0)
     except Exception as error:
         logger.warning("Destination guide retrieval failed: %s", error)
+        warnings.append(f"Destination guide step failed ({error}); planning without guide notes.")
         guide_context = ""
         guide_citations = []
         extra_calls = 0
@@ -94,6 +96,7 @@ def destination_guide_node(state: TravelState) -> dict:
         "rl_arm": rl_arm,
         "rl_features": rl_features,
         "timings_ms": {"guide_ms": elapsed_ms},
+        "warnings": warnings,
         "messages": [AIMessage(content="Destination guide context retrieved.")],
         "llm_calls": bump_llm_calls(state, extra_calls),
     }

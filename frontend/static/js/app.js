@@ -883,6 +883,20 @@
     detailsTab.setAttribute("aria-controls", tabUid + "-panel-sources");
     detailsTab.setAttribute("tabindex", "-1");
     detailsTab.appendChild(el("span", null, "Sources"));
+    var warnings = Array.isArray(result.warnings) ? result.warnings.filter(Boolean) : [];
+    if (warnings.length) {
+      var warnBox = el("div", "step-warnings-banner");
+      warnBox.setAttribute("role", "status");
+      warnBox.appendChild(
+        el("strong", "step-warnings-title", "Completed with " + warnings.length + " step warning" + (warnings.length > 1 ? "s" : "") + ":")
+      );
+      var warnList = el("ul", "step-warnings-list");
+      warnings.forEach(function (w) {
+        warnList.appendChild(el("li", null, String(w)));
+      });
+      warnBox.appendChild(warnList);
+      planPane.appendChild(warnBox);
+    }
     if (citations.length) {
       detailsTab.appendChild(el("span", "tab-count", String(citations.length)));
     }
@@ -966,6 +980,20 @@
     planPane.id = tabUid + "-panel-plan";
     planPane.setAttribute("role", "tabpanel");
     planPane.setAttribute("aria-labelledby", planTab.id);
+    var warnings = Array.isArray(result.warnings) ? result.warnings.filter(Boolean) : [];
+    if (warnings.length) {
+      var warnBox = el("div", "step-warnings-banner");
+      warnBox.setAttribute("role", "status");
+      warnBox.appendChild(
+        el("strong", "step-warnings-title", "Completed with " + warnings.length + " step warning" + (warnings.length > 1 ? "s" : "") + ":")
+      );
+      var warnList = el("ul", "step-warnings-list");
+      warnings.forEach(function (w) {
+        warnList.appendChild(el("li", null, String(w)));
+      });
+      warnBox.appendChild(warnList);
+      planPane.appendChild(warnBox);
+    }
     if (citations.length) {
       var kbyg = el("section", "know-before-go");
       kbyg.appendChild(el("h2", "kbyg-head", "Know before you go"));
@@ -1187,6 +1215,20 @@
   }
 
   function buildDetailsPane(container, result, citations, checkedStamp) {
+    var warnings = Array.isArray(result.warnings) ? result.warnings.filter(Boolean) : [];
+    if (warnings.length) {
+      var warnBox = el("div", "step-warnings-banner");
+      warnBox.setAttribute("role", "status");
+      warnBox.appendChild(
+        el("strong", "step-warnings-title", "Completed with " + warnings.length + " step warning" + (warnings.length > 1 ? "s" : "") + ":")
+      );
+      var warnList = el("ul", "step-warnings-list");
+      warnings.forEach(function (w) {
+        warnList.appendChild(el("li", null, String(w)));
+      });
+      warnBox.appendChild(warnList);
+      planPane.appendChild(warnBox);
+    }
     if (citations.length) {
       var srcSec = el("section", "detail-section");
       srcSec.appendChild(el("h4", "detail-heading", "Guide sources (" + citations.length + ")"));
@@ -1432,14 +1474,23 @@
     var streamOverride = false;
     var activeIdx = 0;
 
-    function applyRowState(row, nextState) {
+    function applyRowState(row, nextState, warnText) {
       stepState[row.id] = nextState;
       row.li.setAttribute("data-state", nextState);
-      row.tag.textContent = nextState === "done" ? "Done" : nextState === "active" ? "In progress" : "Pending";
+      if (nextState === "warn") {
+        row.tag.textContent = "Warning";
+        if (warnText) row.li.title = String(warnText);
+      } else {
+        row.tag.textContent = nextState === "done" ? "Done" : nextState === "active" ? "In progress" : "Pending";
+      }
+    }
+
+    function isStepSettled(id) {
+      return stepState[id] === "done" || stepState[id] === "warn";
     }
 
     function updateCounter() {
-      doneCount = stepRows.filter(function (r) { return stepState[r.id] === "done"; }).length;
+      doneCount = stepRows.filter(function (r) { return isStepSettled(r.id); }).length;
       stepCounter.textContent = doneCount + " of " + stepRows.length + " steps";
     }
 
@@ -1460,7 +1511,7 @@
       if (index !== activeIdx) {
         activeIdx = index;
         stepRows.forEach(function (row, idx) {
-          if (stepState[row.id] === "done") return;
+          if (isStepSettled(row.id)) return;
           applyRowState(row, idx < index ? "done" : idx === index ? "active" : "pending");
         });
         label.textContent = PIPELINE_STEPS[index].label;
@@ -1477,19 +1528,20 @@
         streamOverride = true;
         label.textContent = msg;
       },
-      markNode: function (nodeName) {
+      markNode: function (nodeName, nodeWarnings) {
         streamOverride = true;
+        var hasWarn = Array.isArray(nodeWarnings) && nodeWarnings.length > 0;
         var matchedIdx = -1;
         for (var i = 0; i < stepRows.length; i++) {
           if (stepRows[i].id === nodeName) {
             matchedIdx = i;
-            applyRowState(stepRows[i], "done");
+            applyRowState(stepRows[i], hasWarn ? "warn" : "done", hasWarn ? nodeWarnings[0] : "");
             break;
           }
         }
         var nextActive = null;
         for (var j = 0; j < stepRows.length; j++) {
-          if (stepState[stepRows[j].id] !== "done") {
+          if (!isStepSettled(stepRows[j].id)) {
             if (!nextActive) {
               nextActive = stepRows[j];
               applyRowState(stepRows[j], "active");
@@ -1497,13 +1549,17 @@
           }
         }
         if (matchedIdx !== -1 && nextActive) {
-          label.textContent = nextActive.label;
+          label.textContent = hasWarn
+            ? stepRows[matchedIdx].label + " (warning) \u2192 " + nextActive.label
+            : nextActive.label;
         }
         updateCounter();
       },
       finish: function () {
         clearInterval(interval);
-        stepRows.forEach(function (row) { applyRowState(row, "done"); });
+        stepRows.forEach(function (row) {
+          if (stepState[row.id] !== "warn") applyRowState(row, "done");
+        });
         updateCounter();
       }
     };
@@ -1593,7 +1649,7 @@
             if (!jsonStr) continue;
             var evt = JSON.parse(jsonStr);
             if (evt.type === "node") {
-              pipeline.markNode(evt.node);
+              pipeline.markNode(evt.node, evt.warnings);
             } else if (evt.type === "error") {
               var streamErr = new Error(evt.error || "Request failed");
               if (evt.status === 428) streamErr.__kind = "setup";

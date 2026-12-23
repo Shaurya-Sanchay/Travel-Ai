@@ -1,6 +1,6 @@
 """Formats everything the other agents produced into the user-facing answer."""
 
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from src.agents.prompts import (
     FINAL_AGENT_PROMPT,
@@ -21,6 +21,18 @@ def _compact_sources(state: TravelState) -> str:
             for c in citations
         )
     return truncate(state.get("guide_context") or "None available.", 1200)
+
+
+def _fallback_final_answer(state: TravelState, error: Exception) -> str:
+    itinerary = (state.get("itinerary") or "").strip()
+    sources = _compact_sources(state)
+    sections = [
+        f"> Note: Final formatting step encountered an issue ({error}). Showing compiled plan below.",
+        itinerary or "No structured itinerary was generated.",
+    ]
+    if sources and sources != "None available.":
+        sections.append(f"## Sources\n{sources}")
+    return "\n\n".join(sections)
 
 
 def final_agent(state: TravelState):
@@ -53,12 +65,18 @@ def final_agent(state: TravelState):
             itinerary=truncate(state.get("itinerary", ""), 4500),
         )
 
-    response = get_llm().invoke([
-        SystemMessage(content=system_msg),
-        HumanMessage(content=prompt),
-    ])
+    warnings: list[str] = []
+    try:
+        response = get_llm().invoke([
+            SystemMessage(content=system_msg),
+            HumanMessage(content=prompt),
+        ])
+    except Exception as error:
+        warnings.append(f"Final formatter step failed ({error}); showing compiled draft directly.")
+        response = AIMessage(content=_fallback_final_answer(state, error))
 
     return {
+        "warnings": warnings,
         "messages": [response],
         "llm_calls": bump_llm_calls(state),
     }

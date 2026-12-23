@@ -779,6 +779,55 @@ a.kbyg-chip:hover { border-color: var(--signal); }
   color: var(--ok);
 }
 
+.pipeline-step[data-state="warn"] {
+  color: var(--text);
+}
+.pipeline-step[data-state="warn"] .step-mark {
+  border-color: var(--signal);
+  background: var(--signal);
+}
+.pipeline-step[data-state="warn"] .step-mark::after {
+  content: "!";
+  position: absolute;
+  left: 0;
+  top: -2px;
+  width: 10px;
+  text-align: center;
+  font-size: 10px;
+  font-weight: 800;
+  color: #16232B;
+}
+.pipeline-step[data-state="warn"] .step-status {
+  color: #9A6700;
+}
+[data-theme="dark"] .pipeline-step[data-state="warn"] .step-status {
+  color: var(--signal);
+}
+
+.step-warnings-banner {
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--signal);
+  border-left: 3px solid var(--signal);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: 13px;
+  color: var(--text);
+}
+.step-warnings-title {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.step-warnings-list {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text-soft);
+}
+.step-warnings-list li + li {
+  margin-top: 2px;
+}
+
 .pipeline-skeleton {
   display: grid;
   grid-template-columns: minmax(0, 1.2fr) minmax(120px, 0.8fr);

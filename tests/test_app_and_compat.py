@@ -275,3 +275,48 @@ def test_travel_stream_emits_keepalive_on_queue_empty():
     assert resp.status_code == 200
     assert ": keepalive" in resp.text
     assert '"type": "result"' in resp.text
+
+
+def test_decoupled_pipeline_continues_with_warnings_when_steps_fail():
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    from src.graph.graph import build_graph
+    from src.graph.runner import run_travel_agent, stream_travel_agent
+
+    failing_llm = MagicMock()
+    failing_llm.invoke.side_effect = RuntimeError("429 upstream quota exhausted")
+    failing_llm.with_structured_output.side_effect = RuntimeError("schema unavailable")
+
+    compiled = build_graph().compile(checkpointer=InMemorySaver())
+
+    with (
+        patch("src.graph.runner.require"),
+        patch("src.graph.runner.get_travel_graph", return_value=compiled),
+        patch("src.agents.flight_agent.aviation_mcp_call", side_effect=RuntimeError("aviation down")),
+        patch("src.agents.hotel_agent.tavily_mcp_search", side_effect=RuntimeError("tavily timeout")),
+        patch("src.agents.weather_agent._fetch_weather_and_forecast", side_effect=RuntimeError("weather down")),
+        patch("src.agents.destination.get_llm", return_value=failing_llm),
+        patch("src.rag.guide_node._extract_destination", return_value="Patna"),
+        patch("src.rag.guide_node.get_kb_index", return_value=None),
+        patch("src.rag.guide_node.retrieve_destination_guide", side_effect=RuntimeError("rag down")),
+        patch("src.geo.stops._extract_destination", return_value="Patna"),
+        patch("src.agents.flight_agent.get_llm", return_value=failing_llm),
+        patch("src.agents.itinerary_agent.get_llm", return_value=failing_llm),
+        patch("src.geo.stops.get_llm", return_value=failing_llm),
+        patch("src.agents.final_agent.get_llm", return_value=failing_llm),
+        patch("src.rl.bandit._get_db_connection", return_value=None),
+    ):
+        res = run_travel_agent("Plan 2 days to Patna from Gaya", thread_id="decoupled_1")
+        assert res["answer"]
+        assert len(res["warnings"]) >= 5
+        assert any("Flights" in w for w in res["warnings"])
+        assert any("Hotels" in w for w in res["warnings"])
+        assert any("Weather" in w for w in res["warnings"])
+        assert any("Destination guide" in w for w in res["warnings"])
+        assert any("Itinerary" in w for w in res["warnings"])
+
+        events = list(stream_travel_agent("Plan 2 days to Patna from Gaya", thread_id="decoupled_2"))
+        node_events = [p for kind, p in events if kind == "node"]
+        assert len(node_events) == 7
+        assert all("warnings" in p for p in node_events)
+        assert any(p["warnings"] for p in node_events)
